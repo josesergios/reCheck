@@ -318,7 +318,7 @@ function handleFirestoreError(error, operationType, path) {
 /* ==========================================================================
    5. TOASTS ACESSÍVEIS (COM SUPORTE A "DESFAZER")
    ========================================================================== */
-function showToast(message, type = "info", { duration = 3400, actionLabel = null, onAction = null } = {}) {
+function showToast(message, type = "info", { duration = 2600, actionLabel = null, onAction = null } = {}) {
   const toast = document.createElement("div");
   toast.className = `toast toast-${type}`;
   toast.setAttribute("role", "status");
@@ -329,9 +329,11 @@ function showToast(message, type = "info", { duration = 3400, actionLabel = null
   toast.appendChild(msgEl);
 
   let closed = false;
+  let timer = null;
   const close = () => {
     if (closed) return;
     closed = true;
+    if (timer) clearTimeout(timer);
     toast.classList.add("is-leaving");
     setTimeout(() => toast.remove(), 180);
   };
@@ -341,15 +343,29 @@ function showToast(message, type = "info", { duration = 3400, actionLabel = null
     btn.type = "button";
     btn.className = "toast-undo-btn";
     btn.textContent = actionLabel;
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
       onAction();
       close();
     });
     toast.appendChild(btn);
   }
 
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "toast-close-btn";
+  closeBtn.setAttribute("aria-label", "Fechar notificação");
+  closeBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`;
+  closeBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    close();
+  });
+  toast.appendChild(closeBtn);
+
+  toast.addEventListener("click", close);
+
   dom.toastContainer.appendChild(toast);
-  setTimeout(close, duration);
+  timer = setTimeout(close, duration);
 }
 
 /* ==========================================================================

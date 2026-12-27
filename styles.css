@@ -1582,10 +1582,11 @@ input:focus-visible {
 
 .toast {
   pointer-events: auto;
+  cursor: pointer;
   background: var(--surface-elevated);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  padding: 11px 14px;
+  padding: 10px 10px 10px 14px;
   font-size: 0.875rem;
   font-weight: 500;
   color: var(--text-primary);
@@ -1593,7 +1594,7 @@ input:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   animation: toast-in var(--transition-base) ease-out;
 }
 
@@ -1615,6 +1616,23 @@ input:focus-visible {
 .toast-undo-btn:hover {
   background: var(--accent);
   color: #FFFFFF;
+}
+
+.toast-close-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.toast-close-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-primary);
 }
 
 .toast-success { border-left: 3px solid var(--success); }
