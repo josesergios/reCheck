@@ -4,13 +4,14 @@
  * - Network-First com fallback para index.html na navegação
  */
 
-const CACHE_NAME = "checksync-static-v4";
+const CACHE_NAME = "checksync-static-v6";
 
 const STATIC_ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
+  "./firebase-applet-config.json",
   "./manifest.json",
   "./icons/icon.svg",
   "./icons/icon-192.png",

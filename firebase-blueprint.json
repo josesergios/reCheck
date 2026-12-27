@@ -1,0 +1,73 @@
+{
+  "entities": {
+    "Checklist": {
+      "title": "Checklist",
+      "description": "Private reusable checklist owned by the admin user, optionally shared with verified Google email collaborators.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the checklist owner (immutable).",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the checklist.",
+          "maxLength": 60
+        },
+        "items": {
+          "type": "array",
+          "description": "List of checklist items ({ id, text, category, checked }), max 300 items."
+        },
+        "isPublicView": {
+          "type": "boolean",
+          "description": "When true, a PII-free read-only mirror is published at /publicChecklists/{checklistId}."
+        },
+        "sharedWithEmails": {
+          "type": "array",
+          "description": "Unique lowercase Google email addresses invited by the owner to edit items (max 25)."
+        },
+        "createdAt": {
+          "type": "number",
+          "description": "Unix epoch timestamp in milliseconds when created (immutable)."
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Unix epoch timestamp in milliseconds of the last update."
+        }
+      },
+      "required": ["ownerId", "name", "items", "isPublicView", "sharedWithEmails", "createdAt", "updatedAt"]
+    },
+    "PublicChecklist": {
+      "title": "PublicChecklist",
+      "description": "PII-free read-only mirror of a checklist for unauthenticated visitors with the direct link (?list=ID). Contains no emails or UIDs.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Display name of the checklist.",
+          "maxLength": 60
+        },
+        "items": {
+          "type": "array",
+          "description": "List of checklist items ({ id, text, category, checked }), max 300 items."
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Unix epoch timestamp in milliseconds of the last update."
+        }
+      },
+      "required": ["name", "items", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/checklists/{checklistId}": {
+      "schema": "Checklist",
+      "description": "Authenticated-only checklists owned by admin or shared with verified Google email collaborators."
+    },
+    "/publicChecklists/{checklistId}": {
+      "schema": "PublicChecklist",
+      "description": "PII-free read-only mirrors accessible via direct get by ID when owner enables public link viewing."
+    }
+  }
+}

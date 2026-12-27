@@ -1,0 +1,178 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// Collection checklists (ID: client-generated list ID, 1..64 chars) ->
+//   ownerId: string (required, immutable, 1..128 chars, == request.auth.uid on create)
+//   name: string (required, 1..60 chars)
+//   items: list (required, 0..300 entries of { id, text, category, checked })
+//   isPublicView: bool (required; controls whether PII-free mirror in /publicChecklists/{checklistId} may exist)
+//   sharedWithEmails: list (required, 0..25 unique lowercase email strings; private PII never exposed publicly)
+//   createdAt: number (required, immutable, > 0)
+//   updatedAt: number (required, >= createdAt)
+//
+// Collection publicChecklists (ID: matches /checklists/{checklistId}, 1..64 chars) ->
+//   name: string (required, 1..60 chars)
+//   items: list (required, 0..300 entries)
+//   updatedAt: number (required, > 0)
+//   (Strictly PII-free: no ownerId, no sharedWithEmails)
+//
+// Access Matrix:
+// Collection checklists ->
+//   get, list: authenticated owner OR verified invited collaborator email (NEVER unauthenticated)
+//   create: owner-admin email only (sergiovictor10.sv10@gmail.com, verified) with ownerId == request.auth.uid
+//   update:
+//     - owner -> mutable: name, items, isPublicView, sharedWithEmails, updatedAt (ownerId, createdAt immutable)
+//     - verified invited collaborator -> mutable: items, updatedAt ONLY
+//   delete: owner only
+//
+// Collection publicChecklists ->
+//   get: public by exact document ID (read-only view for family/friends without login)
+//   list: NEVER allowed (prevents enumeration)
+//   create, update: authenticated owner (or verified invited collaborator when updating items) of parent /checklists/{checklistId} with isPublicView == true
+//   delete: owner of parent /checklists/{checklistId} OR owner-admin
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function hasVerifiedEmail() {
+      return isAuthenticated()
+        && request.auth.token.get('email_verified', false) == true
+        && request.auth.token.email is string;
+    }
+
+    // E-mail autorizado a criar novas listas no banco (editável aqui facilmente)
+    function isOwnerAdmin() {
+      return hasVerifiedEmail()
+        && request.auth.token.email.lower() == 'sergiovictor10.sv10@gmail.com';
+    }
+
+    function isDocOwner() {
+      return isAuthenticated()
+        && resource.data.ownerId == request.auth.uid;
+    }
+
+    function isInvitedCollaborator() {
+      return hasVerifiedEmail()
+        && request.auth.token.email.lower() in resource.data.get('sharedWithEmails', []);
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidChecklist(data) {
+      return hasRequiredFields(['ownerId', 'name', 'items', 'isPublicView', 'sharedWithEmails', 'createdAt', 'updatedAt'])
+        && hasOnlyAllowedFields(['ownerId', 'name', 'items', 'isPublicView', 'sharedWithEmails', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 60
+        && data.items is list
+        && data.items.size() <= 300
+        && data.isPublicView is bool
+        && data.sharedWithEmails is list
+        && data.sharedWithEmails.size() <= 25
+        && data.sharedWithEmails.toSet().size() == data.sharedWithEmails.size()
+        && data.createdAt is number
+        && data.createdAt > 0
+        && data.updatedAt is number
+        && data.updatedAt >= data.createdAt;
+    }
+
+    function isValidPublicChecklist(data) {
+      return hasRequiredFields(['name', 'items', 'updatedAt'])
+        && hasOnlyAllowedFields(['name', 'items', 'updatedAt'])
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 60
+        && data.items is list
+        && data.items.size() <= 300
+        && data.updatedAt is number
+        && data.updatedAt > 0;
+    }
+
+    function canWritePublicMirror(checklistId) {
+      let parentPath = /databases/$(database)/documents/checklists/$(checklistId);
+      return isAuthenticated()
+        && exists(parentPath)
+        && get(parentPath).data.get('isPublicView', false) == true
+        && (
+          get(parentPath).data.ownerId == request.auth.uid
+          || (
+            hasVerifiedEmail()
+            && request.auth.token.email.lower() in get(parentPath).data.get('sharedWithEmails', [])
+            && request.resource.data.name == get(parentPath).data.name
+          )
+        );
+    }
+
+    match /checklists/{checklistId} {
+      // Acesso autenticado exclusivo: dono ou colaborador convidado com e-mail verificado
+      allow get, list: if isAuthenticated()
+        && (
+          resource.data.ownerId == request.auth.uid
+          || (
+            hasVerifiedEmail()
+            && request.auth.token.email.lower() in resource.data.sharedWithEmails
+          )
+        );
+
+      // Criação restrita ao e-mail administrador autorizado
+      allow create: if isOwnerAdmin()
+        && checklistId.size() >= 1
+        && checklistId.size() <= 64
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidChecklist(request.resource.data);
+
+      // Atualização: dono edita tudo (exceto ownerId/createdAt); convidado edita apenas items e updatedAt
+      allow update: if isValidChecklist(request.resource.data)
+        && (
+          (
+            isDocOwner()
+            && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+          )
+          || (
+            isInvitedCollaborator()
+            && areImmutableFieldsUnchanged(['ownerId', 'createdAt', 'name', 'isPublicView', 'sharedWithEmails'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['items', 'updatedAt'])
+          )
+        );
+
+      // Exclusão exclusiva do dono
+      allow delete: if isDocOwner();
+    }
+
+    match /publicChecklists/{checklistId} {
+      // Leitura pública por link direto (?list=ID) — documento 100% livre de PII (sem e-mails ou UIDs)
+      allow get: if true;
+      allow list: if false;
+
+      // Espelho só pode ser criado/atualizado se a lista pai existir com isPublicView == true e o usuário for dono ou colaborador
+      allow create, update: if checklistId.size() >= 1
+        && checklistId.size() <= 64
+        && isValidPublicChecklist(request.resource.data)
+        && canWritePublicMirror(checklistId);
+
+      // Exclusão permitida apenas ao dono da lista pai ou administrador
+      allow delete: if isOwnerAdmin()
+        || (
+          isAuthenticated()
+          && exists(/databases/$(database)/documents/checklists/$(checklistId))
+          && get(/databases/$(database)/documents/checklists/$(checklistId)).data.ownerId == request.auth.uid
+        );
+    }
+  }
+}
