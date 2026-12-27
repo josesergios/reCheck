@@ -1,0 +1,12 @@
+# Credenciais locais e arquivos sensíveis
+.env
+.env.*
+firebase-config.js
+*serviceAccount*.json
+*firebase-adminsdk*.json
+*.pem
+*.key
+
+# Arquivos de sistema / editor
+.DS_Store
+Thumbs.db
