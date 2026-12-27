@@ -163,7 +163,7 @@ input:focus-visible {
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
@@ -190,15 +190,15 @@ input:focus-visible {
 .btn-header-auth {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px 4px 5px;
-  margin-left: 2px;
-  min-height: 34px;
+  gap: 8px;
+  padding: 5px 13px 5px 7px;
+  margin-left: 6px;
+  min-height: 36px;
   border-radius: var(--radius-pill);
   background: var(--surface-card);
   border: 1px solid var(--border-strong);
   color: var(--text-primary);
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   transition: background-color var(--transition-fast), border-color var(--transition-fast);
 }
@@ -218,15 +218,15 @@ input:focus-visible {
 }
 
 .auth-avatar {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   background: var(--surface-elevated);
   color: var(--text-secondary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.7rem;
+  font-size: 0.72rem;
   font-weight: 700;
   overflow: hidden;
   flex-shrink: 0;
@@ -468,24 +468,33 @@ input:focus-visible {
   flex-shrink: 0;
 }
 
-/* Filter Row & Search */
+/* Filter Row & Search (compact aligned top row + always-ready search bar) */
 .controls-bar {
-  padding-top: 11px;
+  padding-top: 10px;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 8px;
 }
 
-.hide-completed-row {
+.controls-top-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
+  min-height: 34px;
+}
+
+.hide-completed-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
   cursor: pointer;
   user-select: none;
 }
 
 .hide-completed-label {
-  font-size: 0.9rem;
+  font-size: 0.84rem;
   font-weight: 500;
   color: var(--text-primary);
 }
@@ -505,8 +514,8 @@ input:focus-visible {
 }
 
 .toggle-track {
-  width: 44px;
-  height: 24px;
+  width: 40px;
+  height: 22px;
   border-radius: var(--radius-pill);
   background: #334155;
   position: relative;
@@ -514,8 +523,8 @@ input:focus-visible {
 }
 
 .toggle-thumb {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   background: #FFFFFF;
   position: absolute;
@@ -530,7 +539,7 @@ input:focus-visible {
 }
 
 .toggle-input:checked + .toggle-track .toggle-thumb {
-  transform: translateX(20px);
+  transform: translateX(18px);
 }
 
 .toggle-input:focus-visible + .toggle-track {
@@ -538,18 +547,11 @@ input:focus-visible {
   outline-offset: 2px;
 }
 
-.search-and-sort {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
 .search-box {
   position: relative;
   display: flex;
   align-items: center;
-  flex: 1;
-  min-width: 0;
+  width: 100%;
 }
 
 .search-icon {
@@ -600,12 +602,12 @@ input:focus-visible {
 
 .filter-pill {
   padding: 0 11px;
-  min-height: 36px;
+  min-height: 32px;
   border-radius: var(--radius-sm);
   background: var(--surface-card);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   color: var(--text-secondary);
-  font-size: 0.76rem;
+  font-size: 0.78rem;
   font-weight: 600;
   white-space: nowrap;
   flex-shrink: 0;
@@ -616,6 +618,53 @@ input:focus-visible {
   background: var(--accent-soft);
   border-color: rgba(59, 130, 246, 0.5);
   color: #93C5FD;
+}
+
+/* 100% Completion Celebration Banner */
+.complete-banner {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(59, 130, 246, 0.12));
+  border: 1px solid rgba(16, 185, 129, 0.38);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.complete-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.complete-banner-copy strong {
+  font-size: 0.88rem;
+  color: #34D399;
+}
+
+.complete-banner-copy span {
+  font-size: 0.76rem;
+  color: #CBD5E1;
+}
+
+.btn-complete-reset {
+  padding: 6px 12px;
+  min-height: 32px;
+  border-radius: 8px;
+  background: rgba(16, 185, 129, 0.22);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #ECFDF5;
+  font-size: 0.78rem;
+  font-weight: 600;
+  flex-shrink: 0;
+  transition: background-color var(--transition-fast);
+}
+
+.btn-complete-reset:hover {
+  background: rgba(16, 185, 129, 0.34);
 }
 
 /* iOS Install Banner */
@@ -1101,6 +1150,69 @@ input:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.form-group-grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.item-name-qty-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.qty-stepper {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+}
+
+.qty-step-btn {
+  width: 34px;
+  height: 38px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  transition: background-color var(--transition-fast);
+}
+
+.qty-step-btn:hover {
+  background: var(--surface-elevated);
+}
+
+.qty-step-val {
+  min-width: 26px;
+  text-align: center;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.item-qty-badge {
+  padding: 2px 7px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid var(--border);
+  color: #CBD5E1;
+  font-size: 0.76rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+  margin-right: 2px;
+}
+
+.checklist-item.is-checked .item-qty-badge {
+  opacity: 0.45;
 }
 
 .form-label {

@@ -110,34 +110,43 @@
         <button id="btn-readonly-signin" class="btn-readonly-signin" type="button">Entrar</button>
       </div>
 
-      <!-- Linha de filtro + busca rápida -->
+      <!-- Linha de filtros alinhados + busca sempre à mão -->
       <div class="controls-bar">
-        <label class="hide-completed-row" for="toggle-hide-completed">
-          <span class="hide-completed-label">Ocultar concluídos</span>
-          <span class="toggle-control">
-            <input id="toggle-hide-completed" type="checkbox" class="toggle-input">
-            <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
-          </span>
-        </label>
-
-        <div class="search-and-sort">
-          <div class="search-box">
-            <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="11" cy="11" r="8"></circle>
-              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-            </svg>
-            <input id="search-input" class="search-input" type="search" placeholder="Buscar item..." aria-label="Buscar item ou categoria" autocomplete="off">
-            <button id="btn-clear-search" class="search-clear" type="button" hidden aria-label="Limpar busca">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="18" y1="6" x2="6" y2="18"></line>
-                <line x1="6" y1="6" x2="18" y2="18"></line>
-              </svg>
-            </button>
-          </div>
+        <div class="controls-top-row">
           <button id="btn-sort-pending" class="filter-pill" type="button" aria-pressed="false" title="Colocar pendentes no topo de cada categoria">
             Pendentes 1º
           </button>
+          <label class="hide-completed-row" for="toggle-hide-completed">
+            <span class="hide-completed-label">Ocultar concluídos</span>
+            <span class="toggle-control">
+              <input id="toggle-hide-completed" type="checkbox" class="toggle-input">
+              <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+            </span>
+          </label>
         </div>
+
+        <div class="search-box">
+          <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input id="search-input" class="search-input" type="search" placeholder="Buscar item ou categoria..." aria-label="Buscar item ou categoria" autocomplete="off">
+          <button id="btn-clear-search" class="search-clear" type="button" hidden aria-label="Limpar busca">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Faixa celebratória ao completar 100% da lista -->
+      <div id="complete-banner" class="complete-banner" hidden role="status" aria-live="polite">
+        <div class="complete-banner-copy">
+          <strong>Tudo pronto! 🎉</strong>
+          <span>Todos os itens desta lista foram concluídos.</span>
+        </div>
+        <button id="btn-complete-reset" class="btn-complete-reset" type="button">Resetar</button>
       </div>
 
       <!-- Dica discreta de instalação no iPhone -->
@@ -188,9 +197,19 @@
       </div>
       <form id="form-item" class="modal-form" novalidate>
         <input type="hidden" id="item-id-input">
-        <div class="form-group">
-          <label for="item-name-input" class="form-label">Nome do item</label>
-          <input id="item-name-input" class="form-input" type="text" placeholder="Ex.: Carregador USB-C" maxlength="120" required autocomplete="off">
+        <div class="item-name-qty-row">
+          <div class="form-group form-group-grow">
+            <label for="item-name-input" class="form-label">Nome do item</label>
+            <input id="item-name-input" class="form-input" type="text" placeholder="Ex.: Carregador USB-C" maxlength="120" required autocomplete="off">
+          </div>
+          <div class="form-group">
+            <label class="form-label" id="item-qty-label">Qtd.</label>
+            <div class="qty-stepper" role="group" aria-labelledby="item-qty-label">
+              <button type="button" id="btn-qty-minus" class="qty-step-btn" aria-label="Diminuir quantidade">−</button>
+              <span id="item-qty-value" class="qty-step-val">1</span>
+              <button type="button" id="btn-qty-plus" class="qty-step-btn" aria-label="Aumentar quantidade">+</button>
+            </div>
+          </div>
         </div>
         <div class="form-group">
           <label for="item-category-input" class="form-label">Categoria</label>
@@ -201,7 +220,8 @@
           <button type="button" id="btn-delete-item" class="btn-danger-outline">Remover item</button>
         </div>
         <div class="modal-actions">
-          <button type="button" class="btn-ghost" data-close-modal="modal-item">Cancelar</button>
+          <button type="button" id="btn-cancel-item" class="btn-ghost" data-close-modal="modal-item">Cancelar</button>
+          <button type="button" id="btn-save-add-another" class="btn-secondary">+ Outro</button>
           <button type="submit" id="btn-save-item" class="btn-primary">Adicionar</button>
         </div>
       </form>

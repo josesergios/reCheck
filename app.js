@@ -73,7 +73,8 @@ const state = {
   sortPendingFirst: false,
   collapsedCategories: {},
   searchQuery: "",
-  listModalMode: "create" // 'create' | 'manage'
+  listModalMode: "create", // 'create' | 'manage'
+  editingQty: 1
 };
 
 const cloud = {
@@ -120,6 +121,8 @@ const dom = {
   progressBarFill: document.getElementById("progress-bar-fill"),
   readonlyBanner: document.getElementById("readonly-banner"),
   btnReadonlySignin: document.getElementById("btn-readonly-signin"),
+  completeBanner: document.getElementById("complete-banner"),
+  btnCompleteReset: document.getElementById("btn-complete-reset"),
   toggleHideCompleted: document.getElementById("toggle-hide-completed"),
   searchInput: document.getElementById("search-input"),
   btnClearSearch: document.getElementById("btn-clear-search"),
@@ -134,10 +137,14 @@ const dom = {
   formItem: document.getElementById("form-item"),
   itemIdInput: document.getElementById("item-id-input"),
   itemNameInput: document.getElementById("item-name-input"),
+  btnQtyMinus: document.getElementById("btn-qty-minus"),
+  btnQtyPlus: document.getElementById("btn-qty-plus"),
+  itemQtyValue: document.getElementById("item-qty-value"),
   itemCategoryInput: document.getElementById("item-category-input"),
   categorySuggestions: document.getElementById("category-suggestions"),
   itemDeleteZone: document.getElementById("item-delete-zone"),
   btnDeleteItem: document.getElementById("btn-delete-item"),
+  btnSaveAddAnother: document.getElementById("btn-save-add-another"),
   btnSaveItem: document.getElementById("btn-save-item"),
 
   // Modal Lista
@@ -195,6 +202,12 @@ function generateId(prefix = "id") {
 function normalizeCategory(cat) {
   const trimmed = (cat || "").trim();
   return trimmed || "Geral";
+}
+
+function normalizeQty(q) {
+  const n = parseInt(q, 10);
+  if (!Number.isFinite(n) || n < 1) return 1;
+  return Math.min(99, n);
 }
 
 function normalizeSearch(str) {
@@ -361,7 +374,8 @@ function sanitizeLists(rawLists) {
                 id: String(it.id || generateId("itm")),
                 text: String(it.text).trim().slice(0, 120),
                 category: normalizeCategory(it.category),
-                checked: Boolean(it.checked)
+                checked: Boolean(it.checked),
+                qty: normalizeQty(it.qty)
               }))
           : []
       };
@@ -541,7 +555,8 @@ function mapDocToList(docSnap) {
           id: String(it.id || generateId("itm")),
           text: String(it.text || "").slice(0, 120),
           category: normalizeCategory(it.category),
-          checked: Boolean(it.checked)
+          checked: Boolean(it.checked),
+          qty: normalizeQty(it.qty)
         }))
       : []
   };
@@ -671,7 +686,8 @@ function subscribePublicReadonlyList(listId) {
               id: String(it.id || generateId("itm")),
               text: String(it.text || "").slice(0, 120),
               category: normalizeCategory(it.category),
-              checked: Boolean(it.checked)
+              checked: Boolean(it.checked),
+              qty: normalizeQty(it.qty)
             }))
           : []
       };
@@ -695,7 +711,8 @@ function buildOwnerPayload(list, ownerId) {
       id: String(it.id),
       text: String(it.text).trim().slice(0, 120),
       category: normalizeCategory(it.category),
-      checked: Boolean(it.checked)
+      checked: Boolean(it.checked),
+      qty: normalizeQty(it.qty)
     })),
     isPublicView: Boolean(list.isPublicView),
     sharedWithEmails: Array.isArray(list.sharedWithEmails)
@@ -713,7 +730,8 @@ function buildPublicMirrorPayload(list) {
       id: String(it.id),
       text: String(it.text).trim().slice(0, 120),
       category: normalizeCategory(it.category),
-      checked: Boolean(it.checked)
+      checked: Boolean(it.checked),
+      qty: normalizeQty(it.qty)
     })),
     updatedAt: Math.max(1, Number(list.updatedAt) || Date.now())
   };
@@ -753,7 +771,8 @@ async function pushListToCloudImmediate(list, { isCreate = false } = {}) {
         id: String(it.id),
         text: String(it.text).trim().slice(0, 120),
         category: normalizeCategory(it.category),
-        checked: Boolean(it.checked)
+        checked: Boolean(it.checked),
+        qty: normalizeQty(it.qty)
       }));
       const updatedAt = Math.max(Number(list.createdAt) || Date.now(), Number(list.updatedAt) || Date.now());
       await updateDoc(ref, { items, updatedAt });
@@ -991,19 +1010,21 @@ function toggleItemChecked(itemId) {
   commitChange(list);
 }
 
-function upsertItem({ id, text, category }) {
+function upsertItem({ id, text, category, qty = 1 }) {
   if (!canEditItems()) return;
   const list = getActiveList();
 
   const cleanText = text.trim();
   if (!cleanText) return;
   const cleanCategory = normalizeCategory(category);
+  const cleanQty = normalizeQty(qty);
 
   if (id) {
     const existing = list.items.find((it) => it.id === id);
     if (existing) {
       existing.text = cleanText;
       existing.category = cleanCategory;
+      existing.qty = cleanQty;
       showToast("Item atualizado.", "success", { duration: 2200 });
     }
   } else {
@@ -1015,7 +1036,8 @@ function upsertItem({ id, text, category }) {
       id: generateId("itm"),
       text: cleanText,
       category: cleanCategory,
-      checked: false
+      checked: false,
+      qty: cleanQty
     });
     delete state.collapsedCategories[getCategoryKey(list.id, cleanCategory)];
     showToast("Item adicionado.", "success", { duration: 2200 });
@@ -1146,7 +1168,8 @@ function duplicateActiveList() {
       id: generateId("itm"),
       text: it.text,
       category: it.category,
-      checked: false
+      checked: false,
+      qty: normalizeQty(it.qty)
     }))
   };
 
@@ -1259,6 +1282,7 @@ function renderSummaryAndControls() {
 
   const readonly = isReadonlyMode();
   dom.readonlyBanner.hidden = !readonly;
+  dom.completeBanner.hidden = !(isComplete && !readonly);
   dom.btnAddItem.disabled = readonly;
   dom.btnResetList.disabled = readonly;
   dom.btnAddItem.style.opacity = readonly ? "0.45" : "";
@@ -1417,6 +1441,15 @@ function renderChecklist() {
 
       li.append(checkBtn, labelBtn);
 
+      const qty = normalizeQty(item.qty);
+      if (qty > 1) {
+        const qtyBadge = document.createElement("span");
+        qtyBadge.className = "item-qty-badge";
+        qtyBadge.textContent = `×${qty}`;
+        qtyBadge.setAttribute("aria-label", `Quantidade ${qty}`);
+        li.appendChild(qtyBadge);
+      }
+
       if (!readonly) {
         const moreBtn = document.createElement("button");
         moreBtn.type = "button";
@@ -1519,8 +1552,12 @@ function openItemModal(itemToEdit = null) {
     ? itemToEdit.category
     : existingCategories[0] || "";
 
+  state.editingQty = normalizeQty(itemToEdit?.qty);
+  dom.itemQtyValue.textContent = String(state.editingQty);
+
   dom.modalItemTitle.textContent = itemToEdit ? "Editar Item" : "Novo Item";
   dom.btnSaveItem.textContent = itemToEdit ? "Salvar" : "Adicionar";
+  dom.btnSaveAddAnother.hidden = Boolean(itemToEdit);
   dom.itemDeleteZone.hidden = !itemToEdit;
 
   dom.categorySuggestions.innerHTML = "";
@@ -1734,8 +1771,22 @@ function bindEvents() {
     openModal(dom.modalReset);
   });
 
-  dom.formItem.addEventListener("submit", (e) => {
-    e.preventDefault();
+  dom.btnCompleteReset.addEventListener("click", () => {
+    if (!canEditItems()) return;
+    openModal(dom.modalReset);
+  });
+
+  dom.btnQtyMinus.addEventListener("click", () => {
+    state.editingQty = Math.max(1, state.editingQty - 1);
+    dom.itemQtyValue.textContent = String(state.editingQty);
+  });
+
+  dom.btnQtyPlus.addEventListener("click", () => {
+    state.editingQty = Math.min(99, state.editingQty + 1);
+    dom.itemQtyValue.textContent = String(state.editingQty);
+  });
+
+  const submitItemForm = ({ keepOpen = false } = {}) => {
     const name = dom.itemNameInput.value.trim();
     if (!name) {
       showToast("Digite o nome do item.", "warning");
@@ -1745,9 +1796,26 @@ function bindEvents() {
     upsertItem({
       id: dom.itemIdInput.value || null,
       text: name,
-      category: dom.itemCategoryInput.value
+      category: dom.itemCategoryInput.value,
+      qty: state.editingQty
     });
-    closeModal(dom.modalItem);
+    if (keepOpen) {
+      dom.itemNameInput.value = "";
+      state.editingQty = 1;
+      dom.itemQtyValue.textContent = "1";
+      dom.itemNameInput.focus();
+    } else {
+      closeModal(dom.modalItem);
+    }
+  };
+
+  dom.formItem.addEventListener("submit", (e) => {
+    e.preventDefault();
+    submitItemForm({ keepOpen: false });
+  });
+
+  dom.btnSaveAddAnother.addEventListener("click", () => {
+    submitItemForm({ keepOpen: true });
   });
 
   dom.btnDeleteItem.addEventListener("click", () => {
