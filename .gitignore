@@ -2,6 +2,7 @@
 .env
 .env.*
 firebase-config.js
+firebase-applet-config.json
 *serviceAccount*.json
 *firebase-adminsdk*.json
 *.pem
