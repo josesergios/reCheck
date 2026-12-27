@@ -130,6 +130,7 @@ const dom = {
   btnClearSearch: document.getElementById("btn-clear-search"),
   btnSortPending: document.getElementById("btn-sort-pending"),
   btnReorderMode: document.getElementById("btn-reorder-mode"),
+  btnToggleCollapseAll: document.getElementById("btn-toggle-collapse-all"),
   checklistContainer: document.getElementById("checklist-container"),
   btnAddItem: document.getElementById("btn-add-item"),
   btnResetList: document.getElementById("btn-reset-list"),
@@ -1097,6 +1098,17 @@ function resetActiveList() {
   showToast("Checklist resetado! Pronto para reutilizar.", "success");
 }
 
+function getActiveCategoryNames(list = getActiveList()) {
+  if (!list || !Array.isArray(list.items)) return [];
+  return [...new Set(list.items.map((it) => normalizeCategory(it.category)))];
+}
+
+function areAllCategoriesCollapsed(list = getActiveList()) {
+  const cats = getActiveCategoryNames(list);
+  if (cats.length === 0) return false;
+  return cats.every((cat) => Boolean(state.collapsedCategories[getCategoryKey(list.id, cat)]));
+}
+
 function toggleCategoryCollapsed(categoryName) {
   const list = getActiveList();
   if (!list) return;
@@ -1107,6 +1119,26 @@ function toggleCategoryCollapsed(categoryName) {
     state.collapsedCategories[key] = true;
   }
   saveLocalState();
+  renderSummaryAndControls();
+  renderChecklist();
+}
+
+function toggleAllCategoriesCollapsed() {
+  const list = getActiveList();
+  const cats = getActiveCategoryNames(list);
+  if (!list || cats.length === 0) return;
+
+  const shouldExpand = areAllCategoriesCollapsed(list);
+  cats.forEach((cat) => {
+    const key = getCategoryKey(list.id, cat);
+    if (shouldExpand) {
+      delete state.collapsedCategories[key];
+    } else {
+      state.collapsedCategories[key] = true;
+    }
+  });
+  saveLocalState();
+  renderSummaryAndControls();
   renderChecklist();
 }
 
@@ -1355,6 +1387,17 @@ function renderSummaryAndControls() {
   dom.toggleHideCompleted.checked = state.hideCompleted;
   dom.btnSortPending.setAttribute("aria-pressed", String(state.sortPendingFirst));
   dom.btnReorderMode.setAttribute("aria-pressed", String(state.reorderMode));
+
+  const catsCount = getActiveCategoryNames(list).length;
+  const allCollapsed = areAllCategoriesCollapsed(list);
+  dom.btnToggleCollapseAll.hidden = catsCount === 0;
+  dom.btnToggleCollapseAll.setAttribute("aria-pressed", String(allCollapsed));
+  const collapseLabel = allCollapsed ? "Expandir todas as categorias" : "Recolher todas as categorias";
+  dom.btnToggleCollapseAll.setAttribute("aria-label", collapseLabel);
+  dom.btnToggleCollapseAll.title = collapseLabel;
+  dom.btnToggleCollapseAll.innerHTML = allCollapsed
+    ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="7 15 12 20 17 15"></polyline><polyline points="7 9 12 4 17 9"></polyline></svg>`
+    : `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="7 20 12 15 17 20"></polyline><polyline points="7 4 12 9 17 4"></polyline></svg>`;
 
   const readonly = isReadonlyMode();
   dom.btnReorderMode.hidden = readonly;
@@ -1857,6 +1900,8 @@ function bindEvents() {
     }
     renderAll();
   });
+
+  dom.btnToggleCollapseAll.addEventListener("click", toggleAllCategoriesCollapsed);
 
   dom.searchInput.addEventListener("input", (e) => {
     state.searchQuery = e.target.value;

@@ -505,22 +505,25 @@ input:focus-visible {
 .controls-pills {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  flex-shrink: 0;
 }
 
 .hide-completed-row {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  min-height: 34px;
+  gap: 6px;
+  min-height: 32px;
   cursor: pointer;
   user-select: none;
+  flex-shrink: 0;
 }
 
 .hide-completed-label {
-  font-size: 0.84rem;
+  font-size: 0.78rem;
   font-weight: 500;
   color: var(--text-primary);
+  white-space: nowrap;
 }
 
 .toggle-control {
@@ -625,13 +628,13 @@ input:focus-visible {
 }
 
 .filter-pill {
-  padding: 0 11px;
+  padding: 0 9px;
   min-height: 32px;
   border-radius: var(--radius-sm);
   background: var(--surface-card);
   border: 1px solid var(--border-strong);
   color: var(--text-secondary);
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   font-weight: 600;
   white-space: nowrap;
   flex-shrink: 0;
@@ -642,6 +645,14 @@ input:focus-visible {
   background: var(--accent-soft);
   border-color: rgba(59, 130, 246, 0.5);
   color: #93C5FD;
+}
+
+.filter-pill-icon {
+  width: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 /* 100% Completion Celebration Banner */
