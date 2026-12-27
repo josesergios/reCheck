@@ -1,41 +1,20 @@
 /**
- * CheckSync — Checklist Reutilizável de Viagem e Trabalho
- * Arquitetura: ES Modules puro (sem build), localStorage + Firebase Firestore v10+ via CDN.
+ * CheckSync — Checklist Reutilizável de Viagem e Trabalho (100% Local & Offline)
+ * Arquitetura: HTML5 + CSS3 + JavaScript puro (ES Modules), zero configuração externa.
  */
 
-/* ==========================================================================
-   1. CONFIGURAÇÃO DO FIREBASE (COLE SUAS CREDENCIAIS AQUI)
-   --------------------------------------------------------------------------
-   Para habilitar colaboração em tempo real (?id=CODIGO):
-   1. Crie um projeto em https://console.firebase.google.com/
-   2. Ative o Cloud Firestore e aplique as regras recomendadas no final deste arquivo.
-   3. Em Configurações do Projeto -> Seus apps -> Web, copie o objeto firebaseConfig abaixo.
-   Se deixado com valores padrão/vazios, o app opera 100% offline/local sem erros.
-   ========================================================================== */
-const firebaseConfig = {
-  apiKey: "",
-  authDomain: "",
-  projectId: "",
-  storageBucket: "",
-  messagingSenderId: "",
-  appId: ""
-};
-
-const FIREBASE_CDN_VERSION = "10.14.1";
-const STORAGE_KEY = "checksync_state_v1";
-const WRITE_DEBOUNCE_MS = 350;
-const CLIENT_ID = `cli_${Math.random().toString(36).slice(2, 10)}`;
+const STORAGE_KEY = "checksync_state_v2";
+const LEGACY_STORAGE_KEY = "checksync_state_v1";
 
 /* ==========================================================================
-   2. TEMPLATES PADRÃO (MODO LOCAL)
+   1. TEMPLATES PADRÃO (MODO LOCAL)
    ========================================================================== */
 function createDefaultLists() {
   const now = Date.now();
   return [
     {
       id: "tpl-viagem",
-      cloudId: null,
-      name: "Viagem de Fim de Semana",
+      name: "Viagem",
       updatedAt: now,
       items: [
         { id: "v1", text: "RG / CNH ou Passaporte", category: "Documentos", checked: false },
@@ -51,8 +30,7 @@ function createDefaultLists() {
     },
     {
       id: "tpl-carro",
-      cloudId: null,
-      name: "Revisão do Carro",
+      name: "Carro",
       updatedAt: now,
       items: [
         { id: "c1", text: "Calibrar pneus (incluindo estepe)", category: "Fluidos & Pneus", checked: false },
@@ -62,55 +40,44 @@ function createDefaultLists() {
         { id: "c5", text: "Verificar triângulo, macaco e chave de roda", category: "Segurança", checked: false },
         { id: "c6", text: "CRLV digital / físico e CNH em dia", category: "Documentação", checked: false },
         { id: "c7", text: "Contato do seguro / assistência 24h", category: "Documentação", checked: false },
-        { id: "c8", text: "Suporte de celular e cabo carregador veicular", category: "Conforto", checked: false }
+        { id: "c8", text: "Suporte de celular e carregador veicular", category: "Conforto", checked: false }
       ]
     }
   ];
 }
 
 /* ==========================================================================
-   3. ESTADO DA APLICAÇÃO
+   2. ESTADO DA APLICAÇÃO
    ========================================================================== */
 const state = {
   lists: [],
   activeListId: null,
   hideCompleted: false,
-  syncStatus: "local", // 'local' | 'synced' | 'saving' | 'offline' | 'error'
+  sortPendingFirst: false,
+  collapsedCategories: {}, // { "listId::Categoria": true }
+  searchQuery: "",
   listModalMode: "create" // 'create' | 'manage'
 };
 
-// Estado interno da sincronização Firestore
-const cloud = {
-  ready: false,
-  initPromise: null,
-  db: null,
-  api: null, // { doc, onSnapshot, setDoc, getDoc }
-  unsubscribe: null,
-  activeCloudId: null,
-  writeTimer: null,
-  isApplyingRemote: false,
-  lastSyncedHash: ""
-};
-
 /* ==========================================================================
-   4. REFERÊNCIAS DO DOM
+   3. REFERÊNCIAS DO DOM
    ========================================================================== */
 const dom = {
-  syncStatus: document.getElementById("sync-status"),
-  syncStatusLabel: document.getElementById("sync-status-label"),
-  btnShare: document.getElementById("btn-share"),
+  btnBackup: document.getElementById("btn-backup"),
   listTabs: document.getElementById("list-tabs"),
-  btnManageList: document.getElementById("btn-manage-list"),
   btnNewList: document.getElementById("btn-new-list"),
   progressText: document.getElementById("progress-text"),
   progressBarContainer: document.getElementById("progress-bar-container"),
   progressBarFill: document.getElementById("progress-bar-fill"),
+  btnSortPending: document.getElementById("btn-sort-pending"),
   toggleHideCompleted: document.getElementById("toggle-hide-completed"),
+  searchInput: document.getElementById("search-input"),
+  btnClearSearch: document.getElementById("btn-clear-search"),
   checklistContainer: document.getElementById("checklist-container"),
   btnAddItem: document.getElementById("btn-add-item"),
   btnResetList: document.getElementById("btn-reset-list"),
 
-  // Modais
+  // Modal Item
   modalItem: document.getElementById("modal-item"),
   modalItemTitle: document.getElementById("modal-item-title"),
   formItem: document.getElementById("form-item"),
@@ -118,28 +85,36 @@ const dom = {
   itemNameInput: document.getElementById("item-name-input"),
   itemCategoryInput: document.getElementById("item-category-input"),
   categorySuggestions: document.getElementById("category-suggestions"),
+  itemDeleteZone: document.getElementById("item-delete-zone"),
+  btnDeleteItem: document.getElementById("btn-delete-item"),
   btnSaveItem: document.getElementById("btn-save-item"),
 
+  // Modal Lista
   modalList: document.getElementById("modal-list"),
   modalListTitle: document.getElementById("modal-list-title"),
   formList: document.getElementById("form-list"),
   listNameInput: document.getElementById("list-name-input"),
+  listManageActions: document.getElementById("list-manage-actions"),
+  btnDuplicateList: document.getElementById("btn-duplicate-list"),
   listDangerZone: document.getElementById("list-danger-zone"),
   btnDeleteList: document.getElementById("btn-delete-list"),
   btnSaveList: document.getElementById("btn-save-list"),
 
+  // Modal Reset
   modalReset: document.getElementById("modal-reset"),
   btnConfirmReset: document.getElementById("btn-confirm-reset"),
 
-  modalShare: document.getElementById("modal-share"),
-  shareLinkInput: document.getElementById("share-link-input"),
-  btnCopyShareModal: document.getElementById("btn-copy-share-modal"),
+  // Modal Backup
+  modalBackup: document.getElementById("modal-backup"),
+  btnExportJson: document.getElementById("btn-export-json"),
+  btnImportJson: document.getElementById("btn-import-json"),
+  inputImportFile: document.getElementById("input-import-file"),
 
   toastContainer: document.getElementById("toast-container")
 };
 
 /* ==========================================================================
-   5. UTILITÁRIOS
+   4. UTILITÁRIOS
    ========================================================================== */
 function generateId(prefix = "id") {
   if (window.crypto?.randomUUID) {
@@ -148,105 +123,118 @@ function generateId(prefix = "id") {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 }
 
-function generateCloudCode(length = 8) {
-  // Alfabeto sem caracteres ambíguos (0, O, I, l, 1)
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789abcdefghjkmnpqrstuvwxyz";
-  const bytes = new Uint8Array(length);
-  if (window.crypto?.getRandomValues) {
-    crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < length; i++) bytes[i] = Math.floor(Math.random() * 256);
-  }
-  return Array.from(bytes, (b) => chars[b % chars.length]).join("");
-}
-
-function sanitizeCode(raw) {
-  if (!raw) return null;
-  const cleaned = String(raw).trim().replace(/[^a-zA-Z0-9_-]/g, "");
-  return cleaned.length >= 4 && cleaned.length <= 40 ? cleaned : null;
-}
-
 function normalizeCategory(cat) {
   const trimmed = (cat || "").trim();
   return trimmed || "Geral";
+}
+
+function normalizeSearch(str) {
+  return String(str || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
 }
 
 function getActiveList() {
   return state.lists.find((l) => l.id === state.activeListId) || state.lists[0] || null;
 }
 
-function serializeListForSync(list) {
-  return JSON.stringify({
-    name: list.name,
-    items: list.items.map((it) => ({
-      id: it.id,
-      text: it.text,
-      category: it.category,
-      checked: Boolean(it.checked)
-    }))
-  });
-}
-
-function getShareUrl(cloudId) {
-  const url = new URL(window.location.href);
-  url.searchParams.set("id", cloudId);
-  return url.toString();
-}
-
-function updateBrowserUrl(cloudId) {
-  try {
-    const url = new URL(window.location.href);
-    if (cloudId) {
-      url.searchParams.set("id", cloudId);
-    } else {
-      url.searchParams.delete("id");
-    }
-    window.history.replaceState({}, "", url.toString());
-  } catch {
-    // Ambientes com file:// podem restringir replaceState
-  }
+function getCategoryKey(listId, categoryName) {
+  return `${listId}::${categoryName}`;
 }
 
 /* ==========================================================================
-   6. TOASTS ACESSÍVEIS
+   5. TOASTS ACESSÍVEIS (COM SUPORTE A "DESFAZER")
    ========================================================================== */
-function showToast(message, type = "info", duration = 3400) {
+function showToast(message, type = "info", { duration = 3400, actionLabel = null, onAction = null } = {}) {
   const toast = document.createElement("div");
   toast.className = `toast toast-${type}`;
   toast.setAttribute("role", "status");
-  toast.textContent = message;
-  dom.toastContainer.appendChild(toast);
 
-  const remove = () => {
+  const msgEl = document.createElement("span");
+  msgEl.className = "toast-message";
+  msgEl.textContent = message;
+  toast.appendChild(msgEl);
+
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
     toast.classList.add("is-leaving");
     setTimeout(() => toast.remove(), 180);
   };
 
-  setTimeout(remove, duration);
+  if (actionLabel && typeof onAction === "function") {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "toast-undo-btn";
+    btn.textContent = actionLabel;
+    btn.addEventListener("click", () => {
+      onAction();
+      close();
+    });
+    toast.appendChild(btn);
+  }
+
+  dom.toastContainer.appendChild(toast);
+  setTimeout(close, duration);
 }
 
 /* ==========================================================================
-   7. PERSISTÊNCIA LOCAL (localStorage)
+   6. PERSISTÊNCIA LOCAL (localStorage)
    ========================================================================== */
+function sanitizeLists(rawLists) {
+  if (!Array.isArray(rawLists)) return [];
+  return rawLists
+    .filter((l) => l && typeof l.name === "string" && l.name.trim())
+    .map((l) => ({
+      id: String(l.id || generateId("lst")),
+      name: String(l.name).trim().slice(0, 60),
+      updatedAt: Number(l.updatedAt) || Date.now(),
+      items: Array.isArray(l.items)
+        ? l.items
+            .filter((it) => it && typeof it.text === "string" && it.text.trim())
+            .map((it) => ({
+              id: String(it.id || generateId("itm")),
+              text: String(it.text).trim().slice(0, 120),
+              category: normalizeCategory(it.category),
+              checked: Boolean(it.checked)
+            }))
+        : []
+    }));
+}
+
 function loadLocalState() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed.lists) && parsed.lists.length > 0) {
-        state.lists = parsed.lists;
-        state.activeListId = parsed.activeListId || parsed.lists[0].id;
+      const validLists = sanitizeLists(parsed.lists);
+      if (validLists.length > 0) {
+        state.lists = validLists;
+        state.activeListId = validLists.some((l) => l.id === parsed.activeListId)
+          ? parsed.activeListId
+          : validLists[0].id;
         state.hideCompleted = Boolean(parsed.hideCompleted);
+        state.sortPendingFirst = Boolean(parsed.sortPendingFirst);
+        state.collapsedCategories =
+          parsed.collapsedCategories && typeof parsed.collapsedCategories === "object"
+            ? parsed.collapsedCategories
+            : {};
+        saveLocalState();
         return;
       }
     }
   } catch {
-    // Fallback para templates padrão se o JSON estiver corrompido
+    // Fallback seguro para templates padrão
   }
 
   state.lists = createDefaultLists();
   state.activeListId = state.lists[0].id;
   state.hideCompleted = false;
+  state.sortPendingFirst = false;
+  state.collapsedCategories = {};
   saveLocalState();
 }
 
@@ -257,7 +245,9 @@ function saveLocalState() {
       JSON.stringify({
         lists: state.lists,
         activeListId: state.activeListId,
-        hideCompleted: state.hideCompleted
+        hideCompleted: state.hideCompleted,
+        sortPendingFirst: state.sortPendingFirst,
+        collapsedCategories: state.collapsedCategories
       })
     );
   } catch {
@@ -266,252 +256,12 @@ function saveLocalState() {
 }
 
 /* ==========================================================================
-   8. FIREBASE FIRESTORE v10+ (ES MODULES VIA CDN)
+   7. MUTAÇÕES DE ESTADO (CRUD, DUPLICAR, DESFAZER, BACKUP)
    ========================================================================== */
-function isFirebaseConfigured() {
-  const { apiKey, projectId } = firebaseConfig;
-  if (!apiKey || !projectId) return false;
-  const placeholders = ["SUA_API_KEY", "SEU_PROJECT_ID", "YOUR_API_KEY", "YOUR_PROJECT_ID"];
-  return !placeholders.includes(apiKey.trim()) && !placeholders.includes(projectId.trim());
-}
-
-function setSyncStatus(status, customLabel = null) {
-  state.syncStatus = status;
-  const labels = {
-    local: "Local",
-    synced: "Sincronizado",
-    saving: "Salvando...",
-    offline: "Offline",
-    error: "Erro de sincronização"
-  };
-
-  dom.syncStatus.className = `sync-badge sync-${status}`;
-  dom.syncStatusLabel.textContent = customLabel || labels[status] || "Local";
-}
-
-async function ensureFirebaseInitialized() {
-  if (!isFirebaseConfigured()) {
-    return false;
-  }
-  if (cloud.ready) return true;
-  if (cloud.initPromise) return cloud.initPromise;
-
-  cloud.initPromise = (async () => {
-    try {
-      const [appMod, fsMod] = await Promise.all([
-        import(`https://www.gstatic.com/firebasejs/${FIREBASE_CDN_VERSION}/firebase-app.js`),
-        import(`https://www.gstatic.com/firebasejs/${FIREBASE_CDN_VERSION}/firebase-firestore.js`)
-      ]);
-
-      const app = appMod.initializeApp(firebaseConfig);
-      cloud.db = fsMod.getFirestore(app);
-      cloud.api = {
-        doc: fsMod.doc,
-        onSnapshot: fsMod.onSnapshot,
-        setDoc: fsMod.setDoc,
-        getDoc: fsMod.getDoc
-      };
-      cloud.ready = true;
-      return true;
-    } catch {
-      cloud.initPromise = null;
-      setSyncStatus("offline", "Offline (modo local)");
-      showToast("Não foi possível conectar ao Firebase. Operando em modo local.", "warning");
-      return false;
-    }
-  })();
-
-  return cloud.initPromise;
-}
-
-function disconnectCloudListener() {
-  if (cloud.unsubscribe) {
-    cloud.unsubscribe();
-    cloud.unsubscribe = null;
-  }
-  if (cloud.writeTimer) {
-    clearTimeout(cloud.writeTimer);
-    cloud.writeTimer = null;
-  }
-  cloud.activeCloudId = null;
-  cloud.lastSyncedHash = "";
-}
-
-async function connectToCloudList(cloudId, { createIfMissing = false } = {}) {
-  disconnectCloudListener();
-
-  const ok = await ensureFirebaseInitialized();
-  if (!ok) {
-    setSyncStatus("local");
-    return false;
-  }
-
-  cloud.activeCloudId = cloudId;
-  setSyncStatus("saving", "Conectando...");
-
-  const { doc, onSnapshot, getDoc, setDoc } = cloud.api;
-  const docRef = doc(cloud.db, "listas", cloudId);
-
-  try {
-    // Verifica existência inicial para importar ou criar documento compartilhado
-    const initialSnap = await getDoc(docRef);
-    if (!initialSnap.exists()) {
-      if (createIfMissing) {
-        const current = getActiveList();
-        if (current) {
-          const payload = buildFirestorePayload(current);
-          cloud.lastSyncedHash = serializeListForSync(current);
-          await setDoc(docRef, payload, { merge: true });
-        }
-      } else {
-        // Abre URL com ?id= de lista ainda não criada: cria lista vazia vinculada a esse código
-        let existingLocal = state.lists.find((l) => l.cloudId === cloudId);
-        if (!existingLocal) {
-          existingLocal = {
-            id: generateId("lst"),
-            cloudId,
-            name: `Lista ${cloudId.slice(0, 6)}`,
-            updatedAt: Date.now(),
-            items: []
-          };
-          state.lists.unshift(existingLocal);
-          state.activeListId = existingLocal.id;
-          saveLocalState();
-        }
-        const payload = buildFirestorePayload(existingLocal);
-        cloud.lastSyncedHash = serializeListForSync(existingLocal);
-        await setDoc(docRef, payload, { merge: true });
-        showToast("Nova lista colaborativa iniciada com este código.", "info");
-      }
-    }
-  } catch (err) {
-    handleFirestoreError(err);
-    return false;
-  }
-
-  // Listener em tempo real
-  cloud.unsubscribe = onSnapshot(
-    docRef,
-    (snapshot) => {
-      if (!snapshot.exists()) return;
-      const data = snapshot.data();
-
-      // Ignora eco imediato das próprias escritas pendentes ou idênticas
-      if (snapshot.metadata?.hasPendingWrites) {
-        return;
-      }
-
-      const incomingItems = Array.isArray(data.items)
-        ? data.items.map((it) => ({
-            id: String(it.id || generateId("itm")),
-            text: String(it.text || "").slice(0, 120),
-            category: normalizeCategory(it.category),
-            checked: Boolean(it.checked)
-          }))
-        : [];
-
-      const incomingName = String(data.name || "Lista Compartilhada").slice(0, 60);
-      const incomingHash = JSON.stringify({
-        name: incomingName,
-        items: incomingItems
-      });
-
-      let targetList = state.lists.find((l) => l.cloudId === cloudId);
-      if (!targetList) {
-        targetList = {
-          id: generateId("lst"),
-          cloudId,
-          name: incomingName,
-          updatedAt: data.updatedAt || Date.now(),
-          items: incomingItems
-        };
-        state.lists.unshift(targetList);
-        state.activeListId = targetList.id;
-      } else if (incomingHash !== cloud.lastSyncedHash || data.lastWriter !== CLIENT_ID) {
-        cloud.isApplyingRemote = true;
-        targetList.name = incomingName;
-        targetList.items = incomingItems;
-        targetList.updatedAt = data.updatedAt || Date.now();
-        cloud.isApplyingRemote = false;
-      }
-
-      cloud.lastSyncedHash = incomingHash;
-      saveLocalState();
-      setSyncStatus(navigator.onLine ? "synced" : "offline");
-      renderAll();
-    },
-    (err) => {
-      handleFirestoreError(err);
-    }
-  );
-
-  return true;
-}
-
-function buildFirestorePayload(list) {
-  return {
-    name: list.name,
-    items: list.items.map((it) => ({
-      id: it.id,
-      text: it.text,
-      category: normalizeCategory(it.category),
-      checked: Boolean(it.checked)
-    })),
-    updatedAt: Date.now(),
-    lastWriter: CLIENT_ID
-  };
-}
-
-function scheduleCloudWrite(list) {
-  if (!list || !list.cloudId || cloud.isApplyingRemote) return;
-  if (!cloud.ready || !cloud.api || cloud.activeCloudId !== list.cloudId) return;
-
-  const nextHash = serializeListForSync(list);
-  if (nextHash === cloud.lastSyncedHash) return;
-
-  setSyncStatus("saving");
-  if (cloud.writeTimer) clearTimeout(cloud.writeTimer);
-
-  cloud.writeTimer = setTimeout(async () => {
-    cloud.writeTimer = null;
-    if (!cloud.ready || !cloud.api || cloud.activeCloudId !== list.cloudId) return;
-
-    try {
-      const { doc, setDoc } = cloud.api;
-      const docRef = doc(cloud.db, "listas", list.cloudId);
-      const payload = buildFirestorePayload(list);
-      cloud.lastSyncedHash = nextHash;
-      await setDoc(docRef, payload, { merge: true });
-      setSyncStatus(navigator.onLine ? "synced" : "offline");
-    } catch (err) {
-      handleFirestoreError(err);
-    }
-  }, WRITE_DEBOUNCE_MS);
-}
-
-function handleFirestoreError(err) {
-  const code = err?.code || "";
-  if (code === "permission-denied") {
-    setSyncStatus("error", "Sem permissão");
-    showToast("Permissão negada no Firestore. Verifique as regras de segurança.", "error", 4500);
-  } else if (!navigator.onLine || code === "unavailable") {
-    setSyncStatus("offline");
-    showToast("Sem conexão. Alterações salvas localmente.", "warning");
-  } else {
-    setSyncStatus("error", "Erro na nuvem");
-    showToast("Falha na sincronização com a nuvem. Usando cópia local.", "error");
-  }
-}
-
-/* ==========================================================================
-   9. MUTAÇÕES DE ESTADO (CRUD + PERSISTÊNCIA)
-   ========================================================================== */
-function commitActiveListChange() {
+function commitChange() {
   const active = getActiveList();
-  if (!active) return;
-  active.updatedAt = Date.now();
+  if (active) active.updatedAt = Date.now();
   saveLocalState();
-  scheduleCloudWrite(active);
   renderAll();
 }
 
@@ -519,19 +269,11 @@ function switchActiveList(listId) {
   if (state.activeListId === listId) return;
   const next = state.lists.find((l) => l.id === listId);
   if (!next) return;
-
   state.activeListId = next.id;
+  state.searchQuery = "";
+  dom.searchInput.value = "";
+  dom.btnClearSearch.hidden = true;
   saveLocalState();
-
-  if (next.cloudId) {
-    updateBrowserUrl(next.cloudId);
-    connectToCloudList(next.cloudId);
-  } else {
-    disconnectCloudListener();
-    updateBrowserUrl(null);
-    setSyncStatus("local");
-  }
-
   renderAll();
 }
 
@@ -541,7 +283,7 @@ function toggleItemChecked(itemId) {
   const item = list.items.find((it) => it.id === itemId);
   if (!item) return;
   item.checked = !item.checked;
-  commitActiveListChange();
+  commitChange();
 }
 
 function upsertItem({ id, text, category }) {
@@ -557,7 +299,7 @@ function upsertItem({ id, text, category }) {
     if (existing) {
       existing.text = cleanText;
       existing.category = cleanCategory;
-      showToast("Item atualizado.", "success", 2200);
+      showToast("Item atualizado.", "success", { duration: 2200 });
     }
   } else {
     list.items.push({
@@ -566,20 +308,36 @@ function upsertItem({ id, text, category }) {
       category: cleanCategory,
       checked: false
     });
-    showToast("Item adicionado.", "success", 2200);
+    // Garante que a categoria esteja expandida ao adicionar novo item
+    delete state.collapsedCategories[getCategoryKey(list.id, cleanCategory)];
+    showToast("Item adicionado.", "success", { duration: 2200 });
   }
 
-  commitActiveListChange();
+  commitChange();
 }
 
-function deleteItem(itemId) {
+function deleteItemWithUndo(itemId) {
   const list = getActiveList();
   if (!list) return;
   const idx = list.items.findIndex((it) => it.id === itemId);
   if (idx === -1) return;
+
+  const listId = list.id;
   const [removed] = list.items.splice(idx, 1);
-  commitActiveListChange();
-  showToast(`"${removed.text}" removido.`, "info", 2400);
+  commitChange();
+
+  showToast(`"${removed.text}" removido.`, "info", {
+    duration: 5000,
+    actionLabel: "Desfazer",
+    onAction: () => {
+      const targetList = state.lists.find((l) => l.id === listId);
+      if (!targetList) return;
+      const insertAt = Math.min(idx, targetList.items.length);
+      targetList.items.splice(insertAt, 0, removed);
+      commitChange();
+      showToast("Item restaurado.", "success", { duration: 2000 });
+    }
+  });
 }
 
 function resetActiveList() {
@@ -594,12 +352,25 @@ function resetActiveList() {
   });
 
   if (changed === 0) {
-    showToast("Todos os itens já estavam desmarcados.", "info", 2200);
+    showToast("Todos os itens já estavam desmarcados.", "info", { duration: 2200 });
     return;
   }
 
-  commitActiveListChange();
+  commitChange();
   showToast("Checklist resetado! Pronto para reutilizar.", "success");
+}
+
+function toggleCategoryCollapsed(categoryName) {
+  const list = getActiveList();
+  if (!list) return;
+  const key = getCategoryKey(list.id, categoryName);
+  if (state.collapsedCategories[key]) {
+    delete state.collapsedCategories[key];
+  } else {
+    state.collapsedCategories[key] = true;
+  }
+  saveLocalState();
+  renderChecklist();
 }
 
 function createList(name) {
@@ -608,7 +379,6 @@ function createList(name) {
 
   const newList = {
     id: generateId("lst"),
-    cloudId: null,
     name: cleanName,
     updatedAt: Date.now(),
     items: []
@@ -616,9 +386,9 @@ function createList(name) {
 
   state.lists.push(newList);
   state.activeListId = newList.id;
-  disconnectCloudListener();
-  updateBrowserUrl(null);
-  setSyncStatus("local");
+  state.searchQuery = "";
+  dom.searchInput.value = "";
+  dom.btnClearSearch.hidden = true;
   saveLocalState();
   renderAll();
   showToast(`Lista "${cleanName}" criada.`, "success");
@@ -630,8 +400,32 @@ function renameActiveList(newName) {
   if (!list || !cleanName) return;
 
   list.name = cleanName;
-  commitActiveListChange();
-  showToast("Lista renomeada.", "success", 2200);
+  commitChange();
+  showToast("Lista renomeada.", "success", { duration: 2200 });
+}
+
+function duplicateActiveList() {
+  const list = getActiveList();
+  if (!list) return;
+
+  const copyName = `${list.name} (cópia)`.slice(0, 60);
+  const copy = {
+    id: generateId("lst"),
+    name: copyName,
+    updatedAt: Date.now(),
+    items: list.items.map((it) => ({
+      id: generateId("itm"),
+      text: it.text,
+      category: it.category,
+      checked: false
+    }))
+  };
+
+  state.lists.push(copy);
+  state.activeListId = copy.id;
+  saveLocalState();
+  renderAll();
+  showToast(`Lista duplicada como "${copyName}".`, "success");
 }
 
 function deleteActiveList() {
@@ -648,142 +442,101 @@ function deleteActiveList() {
   const next = state.lists[Math.max(0, idx - 1)];
   state.activeListId = next.id;
   saveLocalState();
-
-  if (next.cloudId) {
-    updateBrowserUrl(next.cloudId);
-    connectToCloudList(next.cloudId);
-  } else {
-    disconnectCloudListener();
-    updateBrowserUrl(null);
-    setSyncStatus("local");
-  }
-
   renderAll();
   showToast(`Lista "${active.name}" excluída.`, "info");
 }
 
-/* ==========================================================================
-   10. COMPARTILHAMENTO & CLIPBOARD
-   ========================================================================== */
-async function copyTextWithFallback(text) {
-  // 1. Clipboard API moderna
-  if (navigator.clipboard && window.isSecureContext) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Continua para fallback
-    }
-  }
+function exportBackupJson() {
+  const payload = {
+    app: "CheckSync",
+    version: 2,
+    exportedAt: new Date().toISOString(),
+    lists: state.lists
+  };
 
-  // 2. Fallback com execCommand('copy')
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const dateTag = new Date().toISOString().slice(0, 10);
+
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `checksync-backup-${dateTag}.json`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+  showToast("Backup exportado com sucesso!", "success");
+}
+
+async function importBackupJson(file) {
+  if (!file) return;
   try {
-    const textarea = document.createElement("textarea");
-    textarea.value = text;
-    textarea.setAttribute("readonly", "");
-    textarea.style.position = "fixed";
-    textarea.style.opacity = "0";
-    document.body.appendChild(textarea);
-    textarea.select();
-    const ok = document.execCommand("copy");
-    textarea.remove();
-    if (ok) return true;
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    const importedLists = sanitizeLists(parsed.lists || (Array.isArray(parsed) ? parsed : null));
+
+    if (importedLists.length === 0) {
+      showToast("Arquivo de backup inválido ou sem listas.", "error");
+      return;
+    }
+
+    state.lists = importedLists;
+    state.activeListId = importedLists[0].id;
+    state.collapsedCategories = {};
+    state.searchQuery = "";
+    dom.searchInput.value = "";
+    dom.btnClearSearch.hidden = true;
+    saveLocalState();
+    renderAll();
+    closeModal(dom.modalBackup);
+    showToast(`Backup restaurado (${importedLists.length} ${importedLists.length === 1 ? "lista" : "listas"}).`, "success");
   } catch {
-    // Continua para modal manual
-  }
-
-  return false;
-}
-
-async function handleShareClick() {
-  const list = getActiveList();
-  if (!list) return;
-
-  if (!isFirebaseConfigured()) {
-    showToast(
-      "Configure o firebaseConfig no topo do app.js para ativar links colaborativos.",
-      "warning",
-      4600
-    );
-    return;
-  }
-
-  dom.btnShare.disabled = true;
-  try {
-    if (!list.cloudId) {
-      const code = generateCloudCode(8);
-      list.cloudId = code;
-      saveLocalState();
-      updateBrowserUrl(code);
-
-      const connected = await connectToCloudList(code, { createIfMissing: true });
-      if (!connected) {
-        // Reverte cloudId se falhar antes de persistir
-        list.cloudId = null;
-        saveLocalState();
-        updateBrowserUrl(null);
-        return;
-      }
-      renderAll();
-    } else {
-      updateBrowserUrl(list.cloudId);
-    }
-
-    const shareUrl = getShareUrl(list.cloudId);
-    const copied = await copyTextWithFallback(shareUrl);
-
-    if (copied) {
-      showToast("Link colaborativo copiado! Envie para editar em tempo real.", "success");
-    } else {
-      dom.shareLinkInput.value = shareUrl;
-      openModal(dom.modalShare);
-      dom.shareLinkInput.select();
-    }
-  } finally {
-    dom.btnShare.disabled = false;
+    showToast("Não foi possível ler o arquivo JSON.", "error");
   }
 }
 
 /* ==========================================================================
-   11. RENDERIZAÇÃO DA INTERFACE
+   8. RENDERIZAÇÃO DA INTERFACE
    ========================================================================== */
 function renderTabs() {
   const frag = document.createDocumentFragment();
   const active = getActiveList();
 
   state.lists.forEach((list) => {
+    const isActive = Boolean(active && list.id === active.id);
+    const pill = document.createElement("div");
+    pill.className = `tab-pill${isActive ? " is-active" : ""}`;
+
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "tab-btn";
     btn.setAttribute("role", "tab");
-    btn.setAttribute("aria-selected", String(active && list.id === active.id));
+    btn.setAttribute("aria-selected", String(isActive));
     btn.dataset.listId = list.id;
+    btn.textContent = list.name;
+    pill.appendChild(btn);
 
-    if (list.cloudId) {
-      const dot = document.createElement("span");
-      dot.className = "tab-cloud-dot";
-      dot.title = "Lista colaborativa";
-      btn.appendChild(dot);
+    if (isActive) {
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "tab-edit-btn";
+      editBtn.dataset.action = "edit-active-list";
+      editBtn.setAttribute("aria-label", `Editar lista ${list.name}`);
+      editBtn.title = `Editar "${list.name}"`;
+      editBtn.innerHTML = `
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"></path>
+        </svg>
+      `;
+      pill.appendChild(editBtn);
     }
 
-    const label = document.createElement("span");
-    label.textContent = list.name;
-    btn.appendChild(label);
-
-    frag.appendChild(btn);
+    frag.appendChild(pill);
   });
 
   dom.listTabs.innerHTML = "";
   dom.listTabs.appendChild(frag);
-
-  // Atualiza estado visual do botão Compartilhar
-  if (active?.cloudId) {
-    dom.btnShare.classList.add("is-shared");
-    dom.btnShare.querySelector("span").textContent = "Copiar link";
-  } else {
-    dom.btnShare.classList.remove("is-shared");
-    dom.btnShare.querySelector("span").textContent = "Compartilhar";
-  }
 }
 
 function renderProgress() {
@@ -802,6 +555,7 @@ function renderProgress() {
   dom.progressBarContainer.setAttribute("aria-valuenow", String(percent));
 
   dom.toggleHideCompleted.checked = state.hideCompleted;
+  dom.btnSortPending.setAttribute("aria-pressed", String(state.sortPendingFirst));
 }
 
 function renderChecklist() {
@@ -821,6 +575,8 @@ function renderChecklist() {
     return;
   }
 
+  const query = normalizeSearch(state.searchQuery);
+
   // Agrupar itens por categoria mantendo a ordem de aparição
   const groups = new Map();
   list.items.forEach((item) => {
@@ -831,7 +587,13 @@ function renderChecklist() {
     const group = groups.get(cat);
     group.total += 1;
     if (item.checked) group.completed += 1;
-    if (!state.hideCompleted || !item.checked) {
+
+    const matchesSearch =
+      !query ||
+      normalizeSearch(item.text).includes(query) ||
+      normalizeSearch(cat).includes(query);
+
+    if (matchesSearch && (!state.hideCompleted || !item.checked)) {
       group.visibleItems.push(item);
     }
   });
@@ -841,51 +603,89 @@ function renderChecklist() {
   );
 
   if (visibleGroups.length === 0) {
-    dom.checklistContainer.appendChild(
-      createEmptyState({
-        icon: "check",
-        title: "Tudo concluído!",
-        text: "Todos os itens desta lista estão marcados e ocultos pelo filtro.",
-        ctaLabel: "Mostrar concluídos",
-        onCta: () => {
-          state.hideCompleted = false;
-          saveLocalState();
-          renderAll();
-        }
-      })
-    );
+    if (query) {
+      dom.checklistContainer.appendChild(
+        createEmptyState({
+          icon: "search",
+          title: "Nenhum item encontrado",
+          text: `Nada corresponde a "${state.searchQuery.trim()}" nesta lista.`,
+          ctaLabel: "Limpar busca",
+          onCta: () => {
+            state.searchQuery = "";
+            dom.searchInput.value = "";
+            dom.btnClearSearch.hidden = true;
+            renderChecklist();
+          }
+        })
+      );
+    } else {
+      dom.checklistContainer.appendChild(
+        createEmptyState({
+          icon: "check",
+          title: "Tudo concluído!",
+          text: "Todos os itens desta lista estão marcados e ocultos pelo filtro.",
+          ctaLabel: "Mostrar concluídos",
+          onCta: () => {
+            state.hideCompleted = false;
+            saveLocalState();
+            renderAll();
+          }
+        })
+      );
+    }
     return;
   }
 
   const frag = document.createDocumentFragment();
 
   visibleGroups.forEach(([categoryName, group]) => {
+    const isCollapsed = !query && Boolean(state.collapsedCategories[getCategoryKey(list.id, categoryName)]);
+
     const card = document.createElement("section");
-    card.className = "category-card";
+    card.className = `category-card${isCollapsed ? " is-collapsed" : ""}`;
     card.setAttribute("aria-label", `Categoria ${categoryName}`);
 
-    const header = document.createElement("div");
-    header.className = "category-header";
+    // Cabeçalho clicável (Acordeão)
+    const headerBtn = document.createElement("button");
+    headerBtn.type = "button";
+    headerBtn.className = "category-header-btn";
+    headerBtn.dataset.action = "toggle-category";
+    headerBtn.dataset.category = categoryName;
+    headerBtn.setAttribute("aria-expanded", String(!isCollapsed));
+
+    const headerLeft = document.createElement("span");
+    headerLeft.className = "category-header-left";
+    headerLeft.innerHTML = `
+      <svg class="category-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polyline points="6 9 12 15 18 9"></polyline>
+      </svg>
+    `;
 
     const title = document.createElement("h2");
     title.className = "category-title";
     title.textContent = categoryName;
+    headerLeft.appendChild(title);
 
     const count = document.createElement("span");
     count.className = `category-count${group.completed === group.total ? " is-done" : ""}`;
     count.textContent = `${group.completed}/${group.total}`;
 
-    header.append(title, count);
+    headerBtn.append(headerLeft, count);
 
     const ul = document.createElement("ul");
     ul.className = "item-list";
 
-    group.visibleItems.forEach((item) => {
+    // Ordena pendentes no topo quando ativado
+    const itemsToRender = state.sortPendingFirst
+      ? [...group.visibleItems].sort((a, b) => Number(a.checked) - Number(b.checked))
+      : group.visibleItems;
+
+    itemsToRender.forEach((item) => {
       const li = document.createElement("li");
       li.className = `checklist-item${item.checked ? " is-checked" : ""}`;
       li.dataset.itemId = item.id;
 
-      // Botão checkbox (44x44px mínimo)
+      // Checkbox grande (44x44px)
       const checkBtn = document.createElement("button");
       checkBtn.type = "button";
       checkBtn.className = "item-check-btn";
@@ -901,49 +701,33 @@ function renderChecklist() {
         </span>
       `;
 
-      // Texto clicável (também alterna check para ergonomia mobile)
+      // Texto clicável (também alterna check)
       const labelBtn = document.createElement("button");
       labelBtn.type = "button";
       labelBtn.className = "item-label-btn";
       labelBtn.dataset.action = "toggle";
       labelBtn.textContent = item.text;
 
-      // Ações discretas (editar e remover)
-      const actions = document.createElement("div");
-      actions.className = "item-actions";
-
-      const editBtn = document.createElement("button");
-      editBtn.type = "button";
-      editBtn.className = "item-action-btn";
-      editBtn.dataset.action = "edit";
-      editBtn.setAttribute("aria-label", `Editar ${item.text}`);
-      editBtn.title = "Editar item";
-      editBtn.innerHTML = `
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"></path>
+      // Botão único discreto para editar / remover no bottom-sheet
+      const moreBtn = document.createElement("button");
+      moreBtn.type = "button";
+      moreBtn.className = "item-more-btn";
+      moreBtn.dataset.action = "edit";
+      moreBtn.setAttribute("aria-label", `Opções para ${item.text}`);
+      moreBtn.title = "Editar ou remover item";
+      moreBtn.innerHTML = `
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="1.4"></circle>
+          <circle cx="19" cy="12" r="1.4"></circle>
+          <circle cx="5" cy="12" r="1.4"></circle>
         </svg>
       `;
 
-      const deleteBtn = document.createElement("button");
-      deleteBtn.type = "button";
-      deleteBtn.className = "item-action-btn btn-delete";
-      deleteBtn.dataset.action = "delete";
-      deleteBtn.setAttribute("aria-label", `Remover ${item.text}`);
-      deleteBtn.title = "Remover item";
-      deleteBtn.innerHTML = `
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M3 6h18"></path>
-          <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path>
-          <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path>
-        </svg>
-      `;
-
-      actions.append(editBtn, deleteBtn);
-      li.append(checkBtn, labelBtn, actions);
+      li.append(checkBtn, labelBtn, moreBtn);
       ul.appendChild(li);
     });
 
-    card.append(header, ul);
+    card.append(headerBtn, ul);
     frag.appendChild(card);
   });
 
@@ -957,10 +741,14 @@ function createEmptyState({ icon, title, text, ctaLabel, onCta }) {
   const iconEl = document.createElement("div");
   iconEl.className = `empty-icon${icon === "check" ? " is-success" : ""}`;
   iconEl.setAttribute("aria-hidden", "true");
-  iconEl.innerHTML =
-    icon === "check"
-      ? `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`
-      : `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>`;
+
+  if (icon === "check") {
+    iconEl.innerHTML = `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
+  } else if (icon === "search") {
+    iconEl.innerHTML = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>`;
+  } else {
+    iconEl.innerHTML = `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>`;
+  }
 
   const h3 = document.createElement("h3");
   h3.className = "empty-title";
@@ -987,7 +775,7 @@ function renderAll() {
 }
 
 /* ==========================================================================
-   12. MODAIS / BOTTOM SHEETS
+   9. MODAIS / BOTTOM SHEETS
    ========================================================================== */
 function openModal(modalEl) {
   modalEl.hidden = false;
@@ -1005,7 +793,6 @@ function openItemModal(itemToEdit = null) {
     ? [...new Set(list.items.map((it) => normalizeCategory(it.category)))]
     : [];
 
-  // Sugestões úteis quando a lista está vazia
   const suggestions =
     existingCategories.length > 0
       ? existingCategories
@@ -1019,6 +806,7 @@ function openItemModal(itemToEdit = null) {
 
   dom.modalItemTitle.textContent = itemToEdit ? "Editar Item" : "Novo Item";
   dom.btnSaveItem.textContent = itemToEdit ? "Salvar" : "Adicionar";
+  dom.itemDeleteZone.hidden = !itemToEdit;
 
   dom.categorySuggestions.innerHTML = "";
   suggestions.forEach((cat) => {
@@ -1044,14 +832,18 @@ function openListModal(mode) {
   const active = getActiveList();
 
   if (mode === "manage" && active) {
-    dom.modalListTitle.textContent = "Gerenciar Lista";
+    dom.modalListTitle.textContent = `Editar "${active.name}"`;
     dom.listNameInput.value = active.name;
     dom.btnSaveList.textContent = "Salvar nome";
+    dom.btnDuplicateList.querySelector("span").textContent = `Duplicar "${active.name}"`;
+    dom.btnDeleteList.textContent = `Excluir "${active.name}"`;
+    dom.listManageActions.hidden = false;
     dom.listDangerZone.hidden = state.lists.length <= 1;
   } else {
     dom.modalListTitle.textContent = "Nova Lista";
     dom.listNameInput.value = "";
     dom.btnSaveList.textContent = "Criar lista";
+    dom.listManageActions.hidden = true;
     dom.listDangerZone.hidden = true;
   }
 
@@ -1060,49 +852,75 @@ function openListModal(mode) {
 }
 
 /* ==========================================================================
-   13. EVENTOS
+   10. EVENTOS
    ========================================================================== */
 function bindEvents() {
-  // Alternar abas
+  // Alternar abas ou abrir edição da aba ativa
   dom.listTabs.addEventListener("click", (e) => {
+    if (e.target.closest('[data-action="edit-active-list"]')) {
+      openListModal("manage");
+      return;
+    }
     const tab = e.target.closest(".tab-btn");
     if (tab?.dataset.listId) {
       switchActiveList(tab.dataset.listId);
     }
   });
 
-  // Gerenciar e criar listas
+  // Backup e criação de nova lista
+  dom.btnBackup.addEventListener("click", () => openModal(dom.modalBackup));
   dom.btnNewList.addEventListener("click", () => openListModal("create"));
-  dom.btnManageList.addEventListener("click", () => openListModal("manage"));
 
-  // Compartilhar
-  dom.btnShare.addEventListener("click", handleShareClick);
-
-  // Filtro ocultar concluídos
+  // Filtros e ordenação
   dom.toggleHideCompleted.addEventListener("change", (e) => {
     state.hideCompleted = e.target.checked;
     saveLocalState();
     renderAll();
   });
 
-  // Delegação de eventos na lista de itens
+  dom.btnSortPending.addEventListener("click", () => {
+    state.sortPendingFirst = !state.sortPendingFirst;
+    saveLocalState();
+    renderAll();
+  });
+
+  // Busca rápida
+  dom.searchInput.addEventListener("input", (e) => {
+    state.searchQuery = e.target.value;
+    dom.btnClearSearch.hidden = state.searchQuery.length === 0;
+    renderChecklist();
+  });
+
+  dom.btnClearSearch.addEventListener("click", () => {
+    state.searchQuery = "";
+    dom.searchInput.value = "";
+    dom.btnClearSearch.hidden = true;
+    renderChecklist();
+    dom.searchInput.focus();
+  });
+
+  // Delegação de eventos na lista (acordeão, checkbox, opções do item)
   dom.checklistContainer.addEventListener("click", (e) => {
     const actionEl = e.target.closest("[data-action]");
     if (!actionEl) return;
+
+    const action = actionEl.dataset.action;
+
+    if (action === "toggle-category") {
+      toggleCategoryCollapsed(actionEl.dataset.category);
+      return;
+    }
 
     const itemEl = actionEl.closest(".checklist-item");
     const itemId = itemEl?.dataset.itemId;
     if (!itemId) return;
 
-    const action = actionEl.dataset.action;
     if (action === "toggle") {
       toggleItemChecked(itemId);
     } else if (action === "edit") {
       const list = getActiveList();
       const item = list?.items.find((it) => it.id === itemId);
       if (item) openItemModal(item);
-    } else if (action === "delete") {
-      deleteItem(itemId);
     }
   });
 
@@ -1134,7 +952,15 @@ function bindEvents() {
     closeModal(dom.modalItem);
   });
 
-  // Sincroniza destaque de chips ao digitar categoria
+  // Remover item a partir do modal (com Desfazer no toast)
+  dom.btnDeleteItem.addEventListener("click", () => {
+    const itemId = dom.itemIdInput.value;
+    if (!itemId) return;
+    closeModal(dom.modalItem);
+    deleteItemWithUndo(itemId);
+  });
+
+  // Destaque de chips ao digitar categoria
   dom.itemCategoryInput.addEventListener("input", () => {
     const val = dom.itemCategoryInput.value.trim().toLowerCase();
     dom.categorySuggestions.querySelectorAll(".chip-btn").forEach((c) => {
@@ -1159,7 +985,12 @@ function bindEvents() {
     closeModal(dom.modalList);
   });
 
-  // Excluir lista
+  // Duplicar e excluir lista
+  dom.btnDuplicateList.addEventListener("click", () => {
+    closeModal(dom.modalList);
+    duplicateActiveList();
+  });
+
   dom.btnDeleteList.addEventListener("click", () => {
     closeModal(dom.modalList);
     deleteActiveList();
@@ -1171,16 +1002,13 @@ function bindEvents() {
     resetActiveList();
   });
 
-  // Copiar no modal fallback
-  dom.btnCopyShareModal.addEventListener("click", async () => {
-    const copied = await copyTextWithFallback(dom.shareLinkInput.value);
-    if (copied) {
-      showToast("Link copiado!", "success", 2000);
-      closeModal(dom.modalShare);
-    } else {
-      dom.shareLinkInput.select();
-      showToast("Selecione e copie o link manualmente.", "info");
-    }
+  // Exportar / Importar JSON
+  dom.btnExportJson.addEventListener("click", exportBackupJson);
+  dom.btnImportJson.addEventListener("click", () => dom.inputImportFile.click());
+  dom.inputImportFile.addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (file) importBackupJson(file);
+    e.target.value = "";
   });
 
   // Fechar modais por botão, clique fora ou ESC
@@ -1191,7 +1019,7 @@ function bindEvents() {
     });
   });
 
-  [dom.modalItem, dom.modalList, dom.modalReset, dom.modalShare].forEach((modal) => {
+  [dom.modalItem, dom.modalList, dom.modalReset, dom.modalBackup].forEach((modal) => {
     modal.addEventListener("click", (e) => {
       if (e.target === modal) closeModal(modal);
     });
@@ -1199,30 +1027,15 @@ function bindEvents() {
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      [dom.modalItem, dom.modalList, dom.modalReset, dom.modalShare].forEach((modal) => {
+      [dom.modalItem, dom.modalList, dom.modalReset, dom.modalBackup].forEach((modal) => {
         if (!modal.hidden) closeModal(modal);
       });
-    }
-  });
-
-  // Status online / offline do navegador
-  window.addEventListener("online", () => {
-    if (cloud.activeCloudId) {
-      setSyncStatus("synced");
-      showToast("Conexão restabelecida.", "success", 2200);
-    }
-  });
-
-  window.addEventListener("offline", () => {
-    if (cloud.activeCloudId) {
-      setSyncStatus("offline");
-      showToast("Você está offline. Alterações serão sincronizadas ao reconectar.", "warning");
     }
   });
 }
 
 /* ==========================================================================
-   14. REGISTRO DO SERVICE WORKER (PWA) & DICA DE INSTALAÇÃO NO iOS
+   11. SERVICE WORKER (PWA) & DICA DE INSTALAÇÃO NO iOS
    ========================================================================== */
 function setupIosInstallBanner() {
   const banner = document.getElementById("ios-install-banner");
@@ -1261,7 +1074,11 @@ function setupIosInstallBanner() {
 
 function registerServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
-  if (window.location.protocol !== "https:" && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") {
+  if (
+    window.location.protocol !== "https:" &&
+    window.location.hostname !== "localhost" &&
+    window.location.hostname !== "127.0.0.1"
+  ) {
     return;
   }
 
@@ -1269,85 +1086,20 @@ function registerServiceWorker() {
     try {
       await navigator.serviceWorker.register("./sw.js", { scope: "./" });
     } catch {
-      // Silencioso para não poluir o console em ambientes restritos
+      // Silencioso em ambientes restritos
     }
   });
 }
 
 /* ==========================================================================
-   15. INICIALIZAÇÃO
+   12. INICIALIZAÇÃO
    ========================================================================== */
-async function init() {
+function init() {
   loadLocalState();
   bindEvents();
   setupIosInstallBanner();
   registerServiceWorker();
-
-  const urlParams = new URLSearchParams(window.location.search);
-  const sharedCode = sanitizeCode(urlParams.get("id"));
-
-  if (sharedCode) {
-    // Se já temos essa lista no cache local, ativa imediatamente
-    const cached = state.lists.find((l) => l.cloudId === sharedCode);
-    if (cached) {
-      state.activeListId = cached.id;
-    }
-    renderAll();
-
-    if (isFirebaseConfigured()) {
-      await connectToCloudList(sharedCode);
-    } else {
-      setSyncStatus("local");
-      showToast(
-        "Link colaborativo detectado, mas o Firebase não está configurado. Exibindo modo local.",
-        "warning",
-        4600
-      );
-    }
-  } else {
-    const active = getActiveList();
-    renderAll();
-    if (active?.cloudId && isFirebaseConfigured()) {
-      updateBrowserUrl(active.cloudId);
-      await connectToCloudList(active.cloudId);
-    } else {
-      setSyncStatus("local");
-    }
-  }
+  renderAll();
 }
 
 init();
-
-/* ==========================================================================
-   REGRAS RECOMENDADAS DO CLOUD FIRESTORE (firestore.rules)
-   --------------------------------------------------------------------------
-   rules_version = '2';
-   service cloud.firestore {
-     match /databases/{database}/documents {
-       match /listas/{listaId} {
-         // Permite acessar, criar e atualizar uma lista conhecendo seu código (?id=CODIGO)
-         allow get, create, update: if true
-           && request.resource.data.keys().hasAll(['name', 'items', 'updatedAt'])
-           && request.resource.data.name is string
-           && request.resource.data.name.size() <= 80
-           && request.resource.data.items is list
-           && request.resource.data.items.size() <= 300;
-
-         // Bloqueia listagem de todas as listas da coleção (privacidade por link)
-         allow list: if false;
-
-         // Evita exclusão remota acidental por terceiros
-         allow delete: if false;
-       }
-     }
-   }
-
-   NOTA DE SEGURANÇA (acesso público sem autenticação):
-   - O modelo acima usa "segurança por capacidade" (capability URL): apenas quem
-     possui o código aleatório (?id=CODIGO) consegue ler/editar a lista, e `allow list: if false`
-     impede a enumeração de listas existentes.
-   - Riscos/limites: qualquer pessoa com o link pode modificar ou sobrescrever itens;
-     não armazene dados sensíveis (senhas, documentos reais, dados bancários).
-   - Para produção com maior controle, adicione Firebase Authentication (ex.: Anonymous Auth)
-     e/ou App Check para mitigar abuso de cota.
-   ========================================================================== */

@@ -1,11 +1,10 @@
 /**
- * CheckSync — Service Worker (PWA Offline Support)
- * - Cache-First para assets estáticos locais
- * - Network-First com fallback para index.html na navegação (suporta ?id=CODIGO offline)
- * - Nunca intercepta chamadas externas ou do Firebase/Firestore
+ * CheckSync — Service Worker (PWA 100% Offline)
+ * - Stale-While-Revalidate para assets estáticos locais
+ * - Network-First com fallback para index.html na navegação
  */
 
-const CACHE_NAME = "checksync-static-v3";
+const CACHE_NAME = "checksync-static-v4";
 
 const STATIC_ASSETS = [
   "./",
