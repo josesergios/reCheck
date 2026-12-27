@@ -498,29 +498,31 @@ input:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  min-height: 34px;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 32px;
 }
 
 .controls-pills {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
 .hide-completed-row {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 32px;
+  gap: 5px;
+  min-height: 30px;
   cursor: pointer;
   user-select: none;
   flex-shrink: 0;
+  margin-left: auto;
 }
 
 .hide-completed-label {
-  font-size: 0.78rem;
+  font-size: 0.74rem;
   font-weight: 500;
   color: var(--text-primary);
   white-space: nowrap;
@@ -541,8 +543,8 @@ input:focus-visible {
 }
 
 .toggle-track {
-  width: 40px;
-  height: 22px;
+  width: 36px;
+  height: 20px;
   border-radius: var(--radius-pill);
   background: #334155;
   position: relative;
@@ -550,8 +552,8 @@ input:focus-visible {
 }
 
 .toggle-thumb {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   background: #FFFFFF;
   position: absolute;
@@ -566,7 +568,7 @@ input:focus-visible {
 }
 
 .toggle-input:checked + .toggle-track .toggle-thumb {
-  transform: translateX(18px);
+  transform: translateX(16px);
 }
 
 .toggle-input:focus-visible + .toggle-track {
@@ -628,13 +630,13 @@ input:focus-visible {
 }
 
 .filter-pill {
-  padding: 0 9px;
-  min-height: 32px;
+  padding: 0 7px;
+  min-height: 30px;
   border-radius: var(--radius-sm);
   background: var(--surface-card);
   border: 1px solid var(--border-strong);
   color: var(--text-secondary);
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   font-weight: 600;
   white-space: nowrap;
   flex-shrink: 0;
@@ -648,7 +650,7 @@ input:focus-visible {
 }
 
 .filter-pill-icon {
-  width: 32px;
+  width: 30px;
   padding: 0;
   display: inline-flex;
   align-items: center;
