@@ -93,7 +93,10 @@
       <div class="active-list-summary">
         <div class="active-title-row">
           <h2 id="active-list-title" class="active-list-title">Viagem</h2>
-          <span id="shared-list-badge" class="shared-list-badge" hidden>Compartilhada</span>
+          <div class="active-title-badges">
+            <span id="offline-pill" class="offline-pill" hidden>Offline · salvo local</span>
+            <span id="shared-list-badge" class="shared-list-badge" hidden>Compartilhada</span>
+          </div>
         </div>
 
         <div class="progress-inline-row">
@@ -113,11 +116,16 @@
       <!-- Linha de filtros alinhados + busca sempre à mão -->
       <div class="controls-bar">
         <div class="controls-top-row">
-          <button id="btn-sort-pending" class="filter-pill" type="button" aria-pressed="false" title="Colocar pendentes no topo de cada categoria">
-            Pendentes 1º
-          </button>
+          <div class="controls-pills">
+            <button id="btn-sort-pending" class="filter-pill" type="button" aria-pressed="false" title="Colocar pendentes no topo de cada categoria">
+              Pendentes 1º
+            </button>
+            <button id="btn-reorder-mode" class="filter-pill" type="button" aria-pressed="false" title="Reordenar categorias e itens">
+              ⇅ Ordenar
+            </button>
+          </div>
           <label class="hide-completed-row" for="toggle-hide-completed">
-            <span class="hide-completed-label">Ocultar concluídos</span>
+            <span class="hide-completed-label">Ocultar feitos</span>
             <span class="toggle-control">
               <input id="toggle-hide-completed" type="checkbox" class="toggle-input">
               <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
@@ -340,6 +348,26 @@
       <div class="modal-actions">
         <button type="button" class="btn-ghost" data-close-modal="modal-reset">Cancelar</button>
         <button type="button" id="btn-confirm-reset" class="btn-primary">Sim, desmarcar tudo</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Confirmar Exclusão de Lista -->
+  <div id="modal-delete-list" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="modal-delete-list-title">
+    <div class="modal-sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="modal-header">
+        <h2 id="modal-delete-list-title" class="modal-title">Excluir lista?</h2>
+        <button class="btn-modal-close" type="button" data-close-modal="modal-delete-list" aria-label="Fechar">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <p id="modal-delete-list-desc" class="modal-description">
+        Tem certeza que deseja excluir esta lista permanentemente? Esta ação não pode ser desfeita.
+      </p>
+      <div class="modal-actions">
+        <button type="button" class="btn-ghost" data-close-modal="modal-delete-list">Cancelar</button>
+        <button type="button" id="btn-confirm-delete-list" class="btn-danger-solid">Sim, excluir</button>
       </div>
     </div>
   </div>

@@ -74,7 +74,8 @@ const state = {
   collapsedCategories: {},
   searchQuery: "",
   listModalMode: "create", // 'create' | 'manage'
-  editingQty: 1
+  editingQty: 1,
+  reorderMode: false
 };
 
 const cloud = {
@@ -115,6 +116,7 @@ const dom = {
   listTabs: document.getElementById("list-tabs"),
   btnNewList: document.getElementById("btn-new-list"),
   activeListTitle: document.getElementById("active-list-title"),
+  offlinePill: document.getElementById("offline-pill"),
   sharedListBadge: document.getElementById("shared-list-badge"),
   progressText: document.getElementById("progress-text"),
   progressBarContainer: document.getElementById("progress-bar-container"),
@@ -127,6 +129,7 @@ const dom = {
   searchInput: document.getElementById("search-input"),
   btnClearSearch: document.getElementById("btn-clear-search"),
   btnSortPending: document.getElementById("btn-sort-pending"),
+  btnReorderMode: document.getElementById("btn-reorder-mode"),
   checklistContainer: document.getElementById("checklist-container"),
   btnAddItem: document.getElementById("btn-add-item"),
   btnResetList: document.getElementById("btn-reset-list"),
@@ -171,9 +174,13 @@ const dom = {
   btnCopyShareLink: document.getElementById("btn-copy-share-link"),
   shareCollabNote: document.getElementById("share-collab-note"),
 
-  // Modal Reset
+  // Modal Reset & Excluir Lista
   modalReset: document.getElementById("modal-reset"),
   btnConfirmReset: document.getElementById("btn-confirm-reset"),
+  modalDeleteList: document.getElementById("modal-delete-list"),
+  modalDeleteListTitle: document.getElementById("modal-delete-list-title"),
+  modalDeleteListDesc: document.getElementById("modal-delete-list-desc"),
+  btnConfirmDeleteList: document.getElementById("btn-confirm-delete-list"),
 
   // Modal Conta & Backup
   modalAccount: document.getElementById("modal-account"),
@@ -1103,6 +1110,54 @@ function toggleCategoryCollapsed(categoryName) {
   renderChecklist();
 }
 
+function moveCategory(categoryName, direction) {
+  if (!canEditItems()) return;
+  const list = getActiveList();
+  if (!list || list.items.length < 2) return;
+
+  const order = [];
+  const byCat = new Map();
+  list.items.forEach((it) => {
+    const cat = normalizeCategory(it.category);
+    if (!byCat.has(cat)) {
+      byCat.set(cat, []);
+      order.push(cat);
+    }
+    byCat.get(cat).push(it);
+  });
+
+  const idx = order.indexOf(categoryName);
+  const targetIdx = idx + direction;
+  if (idx === -1 || targetIdx < 0 || targetIdx >= order.length) return;
+
+  [order[idx], order[targetIdx]] = [order[targetIdx], order[idx]];
+  list.items = order.flatMap((cat) => byCat.get(cat));
+  commitChange(list);
+}
+
+function moveItemInCategory(itemId, direction) {
+  if (!canEditItems()) return;
+  const list = getActiveList();
+  if (!list) return;
+
+  const idx = list.items.findIndex((it) => it.id === itemId);
+  if (idx === -1) return;
+  const cat = normalizeCategory(list.items[idx].category);
+
+  const sameCatIndices = [];
+  list.items.forEach((it, i) => {
+    if (normalizeCategory(it.category) === cat) sameCatIndices.push(i);
+  });
+
+  const pos = sameCatIndices.indexOf(idx);
+  const targetPos = pos + direction;
+  if (pos === -1 || targetPos < 0 || targetPos >= sameCatIndices.length) return;
+
+  const swapIdx = sameCatIndices[targetPos];
+  [list.items[idx], list.items[swapIdx]] = [list.items[swapIdx], list.items[idx]];
+  commitChange(list);
+}
+
 function createList(name) {
   if (cloud.user && !isOwnerAdminUser()) {
     showToast("Apenas a conta administradora pode criar novas listas na nuvem.", "warning", { duration: 4200 });
@@ -1257,17 +1312,37 @@ function renderSummaryAndControls() {
   const isComplete = total > 0 && completed === total;
 
   dom.activeListTitle.textContent = list ? list.name : "CheckSync";
+  dom.offlinePill.hidden = navigator.onLine;
 
   const isSharedWithMe = Boolean(
     list && !state.readonlyList && cloud.user && list.ownerId && list.ownerId !== cloud.user.uid
   );
-  const isSharedByMe = Boolean(
-    list && !state.readonlyList && (list.isPublicView || (list.sharedWithEmails && list.sharedWithEmails.length > 0))
-  );
+  const invitedCount = list && Array.isArray(list.sharedWithEmails) ? list.sharedWithEmails.length : 0;
+  const isPublic = Boolean(list && list.isPublicView);
+  const isSharedByMe = Boolean(list && !state.readonlyList && (isPublic || invitedCount > 0));
 
-  dom.sharedListBadge.hidden = !isSharedWithMe && !state.readonlyList;
-  dom.sharedListBadge.textContent = state.readonlyList ? "Somente leitura" : "Compartilhada";
+  if (state.readonlyList) {
+    dom.sharedListBadge.hidden = false;
+    dom.sharedListBadge.textContent = "Somente leitura";
+  } else if (isSharedWithMe) {
+    dom.sharedListBadge.hidden = false;
+    dom.sharedListBadge.textContent = "Compartilhada";
+  } else if (isPublic && invitedCount > 0) {
+    dom.sharedListBadge.hidden = false;
+    dom.sharedListBadge.textContent = `Público · ${invitedCount}`;
+  } else if (isPublic) {
+    dom.sharedListBadge.hidden = false;
+    dom.sharedListBadge.textContent = "Link público";
+  } else if (invitedCount > 0) {
+    dom.sharedListBadge.hidden = false;
+    dom.sharedListBadge.textContent = `${invitedCount} ${invitedCount === 1 ? "convidado" : "convidados"}`;
+  } else {
+    dom.sharedListBadge.hidden = true;
+  }
+
   dom.btnShare.classList.toggle("is-active", isSharedByMe);
+  // Só exibe o atalho rápido 🔗 no topo quando a lista já estiver compartilhada
+  dom.btnCopyLink.hidden = !(isSharedByMe || isSharedWithMe || state.readonlyList);
 
   const itemWord = total === 1 ? "item" : "itens";
   dom.progressText.textContent = `${completed} / ${total} ${itemWord}`;
@@ -1279,8 +1354,10 @@ function renderSummaryAndControls() {
 
   dom.toggleHideCompleted.checked = state.hideCompleted;
   dom.btnSortPending.setAttribute("aria-pressed", String(state.sortPendingFirst));
+  dom.btnReorderMode.setAttribute("aria-pressed", String(state.reorderMode));
 
   const readonly = isReadonlyMode();
+  dom.btnReorderMode.hidden = readonly;
   dom.readonlyBanner.hidden = !readonly;
   dom.completeBanner.hidden = !(isComplete && !readonly);
   dom.btnAddItem.disabled = readonly;
@@ -1370,8 +1447,9 @@ function renderChecklist() {
   }
 
   const frag = document.createDocumentFragment();
+  const showReorder = state.reorderMode && !readonly && !query;
 
-  visibleGroups.forEach(([categoryName, group]) => {
+  visibleGroups.forEach(([categoryName, group], groupIdx) => {
     const isCollapsed = !query && Boolean(state.collapsedCategories[getCategoryKey(list.id, categoryName)]);
 
     const card = document.createElement("section");
@@ -1404,14 +1482,46 @@ function renderChecklist() {
 
     headerBtn.append(headerLeft, count);
 
+    let headerContainer = headerBtn;
+    if (showReorder && visibleGroups.length > 1) {
+      const rowWrap = document.createElement("div");
+      rowWrap.className = "category-header-row";
+
+      const catArrows = document.createElement("div");
+      catArrows.className = "reorder-btns";
+
+      const upBtn = document.createElement("button");
+      upBtn.type = "button";
+      upBtn.className = "reorder-btn";
+      upBtn.dataset.action = "move-cat-up";
+      upBtn.dataset.category = categoryName;
+      upBtn.disabled = groupIdx === 0;
+      upBtn.setAttribute("aria-label", `Mover categoria ${categoryName} para cima`);
+      upBtn.textContent = "↑";
+
+      const downBtn = document.createElement("button");
+      downBtn.type = "button";
+      downBtn.className = "reorder-btn";
+      downBtn.dataset.action = "move-cat-down";
+      downBtn.dataset.category = categoryName;
+      downBtn.disabled = groupIdx === visibleGroups.length - 1;
+      downBtn.setAttribute("aria-label", `Mover categoria ${categoryName} para baixo`);
+      downBtn.textContent = "↓";
+
+      catArrows.append(upBtn, downBtn);
+      rowWrap.append(headerBtn, catArrows);
+      headerContainer = rowWrap;
+    }
+
     const ul = document.createElement("ul");
     ul.className = "item-list";
 
-    const itemsToRender = state.sortPendingFirst
-      ? [...group.visibleItems].sort((a, b) => Number(a.checked) - Number(b.checked))
-      : group.visibleItems;
+    const itemsToRender =
+      state.sortPendingFirst && !showReorder
+        ? [...group.visibleItems].sort((a, b) => Number(a.checked) - Number(b.checked))
+        : group.visibleItems;
 
-    itemsToRender.forEach((item) => {
+    itemsToRender.forEach((item, itemIdx) => {
       const li = document.createElement("li");
       li.className = `checklist-item${item.checked ? " is-checked" : ""}`;
       li.dataset.itemId = item.id;
@@ -1450,7 +1560,29 @@ function renderChecklist() {
         li.appendChild(qtyBadge);
       }
 
-      if (!readonly) {
+      if (showReorder) {
+        const itemArrows = document.createElement("div");
+        itemArrows.className = "reorder-btns";
+
+        const upItem = document.createElement("button");
+        upItem.type = "button";
+        upItem.className = "reorder-btn";
+        upItem.dataset.action = "move-item-up";
+        upItem.disabled = itemIdx === 0;
+        upItem.setAttribute("aria-label", `Mover ${item.text} para cima`);
+        upItem.textContent = "↑";
+
+        const downItem = document.createElement("button");
+        downItem.type = "button";
+        downItem.className = "reorder-btn";
+        downItem.dataset.action = "move-item-down";
+        downItem.disabled = itemIdx === itemsToRender.length - 1;
+        downItem.setAttribute("aria-label", `Mover ${item.text} para baixo`);
+        downItem.textContent = "↓";
+
+        itemArrows.append(upItem, downItem);
+        li.appendChild(itemArrows);
+      } else if (!readonly) {
         const moreBtn = document.createElement("button");
         moreBtn.type = "button";
         moreBtn.className = "item-more-btn";
@@ -1470,7 +1602,7 @@ function renderChecklist() {
       ul.appendChild(li);
     });
 
-    card.append(headerBtn, ul);
+    card.append(headerContainer, ul);
     frag.appendChild(card);
   });
 
@@ -1712,7 +1844,17 @@ function bindEvents() {
 
   dom.btnSortPending.addEventListener("click", () => {
     state.sortPendingFirst = !state.sortPendingFirst;
+    if (state.sortPendingFirst) state.reorderMode = false;
     saveLocalState();
+    renderAll();
+  });
+
+  dom.btnReorderMode.addEventListener("click", () => {
+    state.reorderMode = !state.reorderMode;
+    if (state.reorderMode) {
+      state.sortPendingFirst = false;
+      saveLocalState();
+    }
     renderAll();
   });
 
@@ -1740,6 +1882,14 @@ function bindEvents() {
       toggleCategoryCollapsed(actionEl.dataset.category);
       return;
     }
+    if (action === "move-cat-up") {
+      moveCategory(actionEl.dataset.category, -1);
+      return;
+    }
+    if (action === "move-cat-down") {
+      moveCategory(actionEl.dataset.category, 1);
+      return;
+    }
 
     if (!canEditItems()) return;
 
@@ -1753,6 +1903,10 @@ function bindEvents() {
       const list = getActiveList();
       const item = list?.items.find((it) => it.id === itemId);
       if (item) openItemModal(item);
+    } else if (action === "move-item-up") {
+      moveItemInCategory(itemId, -1);
+    } else if (action === "move-item-down") {
+      moveItemInCategory(itemId, 1);
     }
   });
 
@@ -1854,7 +2008,16 @@ function bindEvents() {
   });
 
   dom.btnDeleteList.addEventListener("click", () => {
+    const active = getActiveList();
+    if (!active) return;
     closeModal(dom.modalList);
+    dom.modalDeleteListTitle.textContent = `Excluir "${active.name}"?`;
+    dom.modalDeleteListDesc.textContent = `Tem certeza que deseja excluir a lista "${active.name}" permanentemente? Esta ação não pode ser desfeita.`;
+    openModal(dom.modalDeleteList);
+  });
+
+  dom.btnConfirmDeleteList.addEventListener("click", () => {
+    closeModal(dom.modalDeleteList);
     deleteActiveList();
   });
 
@@ -1870,7 +2033,7 @@ function bindEvents() {
     });
   });
 
-  [dom.modalItem, dom.modalList, dom.modalShare, dom.modalReset, dom.modalAccount].forEach((modal) => {
+  [dom.modalItem, dom.modalList, dom.modalShare, dom.modalReset, dom.modalDeleteList, dom.modalAccount].forEach((modal) => {
     modal.addEventListener("click", (e) => {
       if (e.target === modal) closeModal(modal);
     });
@@ -1878,14 +2041,18 @@ function bindEvents() {
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      [dom.modalItem, dom.modalList, dom.modalShare, dom.modalReset, dom.modalAccount].forEach((modal) => {
+      [dom.modalItem, dom.modalList, dom.modalShare, dom.modalReset, dom.modalDeleteList, dom.modalAccount].forEach((modal) => {
         if (!modal.hidden) closeModal(modal);
       });
     }
   });
 
-  window.addEventListener("online", renderAuthUI);
-  window.addEventListener("offline", renderAuthUI);
+  const handleNetworkChange = () => {
+    renderAuthUI();
+    renderSummaryAndControls();
+  };
+  window.addEventListener("online", handleNetworkChange);
+  window.addEventListener("offline", handleNetworkChange);
 }
 
 /* ==========================================================================
