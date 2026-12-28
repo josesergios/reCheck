@@ -920,9 +920,16 @@ input:focus-visible {
   color: var(--text-secondary);
 }
 
-.item-more-btn {
-  width: 36px;
-  height: 36px;
+.item-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.item-action-btn {
+  width: 34px;
+  height: 34px;
   border-radius: 8px;
   flex-shrink: 0;
   display: inline-flex;
@@ -932,9 +939,18 @@ input:focus-visible {
   transition: color var(--transition-fast), background-color var(--transition-fast);
 }
 
-.item-more-btn:hover {
+.item-action-btn:hover {
   color: var(--text-primary);
   background: rgba(255, 255, 255, 0.08);
+}
+
+.item-delete-btn {
+  color: rgba(248, 113, 113, 0.78);
+}
+
+.item-delete-btn:hover {
+  color: #FCA5A5;
+  background: var(--danger-soft);
 }
 
 /* Empty State */

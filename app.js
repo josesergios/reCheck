@@ -146,8 +146,6 @@ const dom = {
   itemQtyValue: document.getElementById("item-qty-value"),
   itemCategoryInput: document.getElementById("item-category-input"),
   categorySuggestions: document.getElementById("category-suggestions"),
-  itemDeleteZone: document.getElementById("item-delete-zone"),
-  btnDeleteItem: document.getElementById("btn-delete-item"),
   btnSaveAddAnother: document.getElementById("btn-save-add-another"),
   btnSaveItem: document.getElementById("btn-save-item"),
 
@@ -1642,20 +1640,37 @@ function renderChecklist() {
         itemArrows.append(upItem, downItem);
         li.appendChild(itemArrows);
       } else if (!readonly) {
-        const moreBtn = document.createElement("button");
-        moreBtn.type = "button";
-        moreBtn.className = "item-more-btn";
-        moreBtn.dataset.action = "edit";
-        moreBtn.setAttribute("aria-label", `Opções para ${item.text}`);
-        moreBtn.title = "Editar ou remover item";
-        moreBtn.innerHTML = `
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="1.4"></circle>
-            <circle cx="19" cy="12" r="1.4"></circle>
-            <circle cx="5" cy="12" r="1.4"></circle>
+        const actionsWrap = document.createElement("div");
+        actionsWrap.className = "item-row-actions";
+
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "item-action-btn";
+        editBtn.dataset.action = "edit";
+        editBtn.setAttribute("aria-label", `Editar ${item.text}`);
+        editBtn.title = "Editar item";
+        editBtn.innerHTML = `
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"></path>
           </svg>
         `;
-        li.appendChild(moreBtn);
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "item-action-btn item-delete-btn";
+        delBtn.dataset.action = "delete";
+        delBtn.setAttribute("aria-label", `Remover ${item.text}`);
+        delBtn.title = "Remover item";
+        delBtn.innerHTML = `
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 6h18"></path>
+            <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path>
+            <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path>
+          </svg>
+        `;
+
+        actionsWrap.append(editBtn, delBtn);
+        li.appendChild(actionsWrap);
       }
 
       ul.appendChild(li);
@@ -1749,7 +1764,6 @@ function openItemModal(itemToEdit = null) {
   dom.modalItemTitle.textContent = itemToEdit ? "Editar Item" : "Novo Item";
   dom.btnSaveItem.textContent = itemToEdit ? "Salvar" : "Adicionar";
   dom.btnSaveAddAnother.hidden = Boolean(itemToEdit);
-  dom.itemDeleteZone.hidden = !itemToEdit;
 
   dom.categorySuggestions.innerHTML = "";
   suggestions.forEach((cat) => {
@@ -1767,7 +1781,10 @@ function openItemModal(itemToEdit = null) {
   });
 
   openModal(dom.modalItem);
-  setTimeout(() => dom.itemNameInput.focus(), 60);
+  // Só abre o teclado automaticamente ao criar item novo; ao editar, mantém os botões visíveis
+  if (!itemToEdit) {
+    setTimeout(() => dom.itemNameInput.focus(), 60);
+  }
 }
 
 function openListModal(mode) {
@@ -1964,6 +1981,8 @@ function bindEvents() {
       const list = getActiveList();
       const item = list?.items.find((it) => it.id === itemId);
       if (item) openItemModal(item);
+    } else if (action === "delete") {
+      deleteItemWithUndo(itemId);
     } else if (action === "move-item-up") {
       moveItemInCategory(itemId, -1);
     } else if (action === "move-item-down") {
@@ -2031,13 +2050,6 @@ function bindEvents() {
 
   dom.btnSaveAddAnother.addEventListener("click", () => {
     submitItemForm({ keepOpen: true });
-  });
-
-  dom.btnDeleteItem.addEventListener("click", () => {
-    const itemId = dom.itemIdInput.value;
-    if (!itemId) return;
-    closeModal(dom.modalItem);
-    deleteItemWithUndo(itemId);
   });
 
   dom.itemCategoryInput.addEventListener("input", () => {
