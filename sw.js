@@ -4,7 +4,7 @@
  * - Network-First com fallback para index.html na navegação
  */
 
-const CACHE_NAME = "checksync-static-v12";
+const CACHE_NAME = "checksync-static-v13";
 
 const STATIC_ASSETS = [
   "./",
