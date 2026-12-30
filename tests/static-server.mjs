@@ -30,6 +30,11 @@ const server = http.createServer((req, res) => {
 
   fs.readFile(filePath, (err, data) => {
     if (err) {
+      if (relPath === "/firebase-applet-config.json") {
+        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+        res.end("{}");
+        return;
+      }
       res.writeHead(404);
       res.end("Not found");
       return;
