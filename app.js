@@ -12,7 +12,7 @@ const STORAGE_KEY = "checksync_state_v2";
 const LEGACY_STORAGE_KEY = "checksync_state_v1";
 const FIREBASE_CDN_VERSION = "10.14.1";
 const CLOUD_WRITE_DEBOUNCE_MS = 300;
-const OWNER_ADMIN_EMAIL = "sergiovictor10.sv10@gmail.com";
+const SEARCH_DEBOUNCE_MS = 120;
 
 /* ==========================================================================
    1. TEMPLATES PADRÃO (MODO LOCAL)
@@ -69,6 +69,7 @@ const state = {
   lists: [],
   activeListId: null,
   readonlyList: null, // Lista pública aberta via ?list=ID sem permissão de edição
+  isLoadingCloudList: false,
   hideCompleted: false,
   sortPendingFirst: false,
   collapsedCategories: {},
@@ -84,14 +85,17 @@ const cloud = {
   db: null,
   api: null,
   user: null,
+  ownerAdminEmail: "",
   ownLists: [],
   sharedLists: [],
   unsubOwn: null,
   unsubShared: null,
   unsubPublic: null,
   writeTimers: new Map(),
+  pendingLists: new Map(),
   isApplyingRemote: false,
   hasInitializedOwn: false,
+  hasInitializedShared: false,
   requestedListId: null
 };
 
@@ -229,11 +233,30 @@ function isValidEmailFormat(email) {
 }
 
 function isOwnerAdminUser() {
-  return Boolean(
-    cloud.user &&
-      cloud.user.emailVerified &&
-      (cloud.user.email || "").toLowerCase() === OWNER_ADMIN_EMAIL
-  );
+  if (!cloud.user || !cloud.user.emailVerified) return false;
+  if (cloud.ownerAdminEmail) {
+    return (cloud.user.email || "").toLowerCase() === cloud.ownerAdminEmail;
+  }
+  // Sem e-mail admin configurado no front-end, permite tentativa (regras do Firestore validam no servidor)
+  return cloud.ownLists.length > 0 || !cloud.hasInitializedOwn || cloud.sharedLists.length === 0;
+}
+
+function countOwnedLists() {
+  return state.lists.filter((l) => isCurrentListOwner(l)).length;
+}
+
+function sanitizeItems(rawItems) {
+  if (!Array.isArray(rawItems)) return [];
+  return rawItems
+    .filter((it) => it && typeof it.text === "string" && it.text.trim())
+    .slice(0, 300)
+    .map((it) => ({
+      id: String(it.id || generateId("itm")),
+      text: String(it.text).trim().slice(0, 120),
+      category: normalizeCategory(it.category),
+      checked: Boolean(it.checked),
+      qty: normalizeQty(it.qty)
+    }));
 }
 
 function getActiveList() {
@@ -292,22 +315,13 @@ async function copyText(text) {
 }
 
 function handleFirestoreError(error, operationType, path) {
-  const u = cloud.auth?.currentUser;
   const errInfo = {
+    code: error?.code || "unknown",
     error: error instanceof Error ? error.message : String(error),
     operationType,
-    path,
-    authInfo: {
-      userId: u?.uid || null,
-      email: u?.email || null,
-      emailVerified: u?.emailVerified ?? null,
-      isAnonymous: u?.isAnonymous ?? null,
-      tenantId: u?.tenantId || null,
-      providerInfo:
-        u?.providerData?.map((p) => ({ providerId: p.providerId, email: p.email })) || []
-    }
+    path
   };
-  console.error("Firestore Error: ", JSON.stringify(errInfo));
+  console.error("Firestore Error:", JSON.stringify(errInfo));
   if (dom.accountSyncPill) {
     dom.accountSyncPill.textContent = "Erro ao sincronizar (usando cópia local)";
   }
@@ -388,18 +402,7 @@ function sanitizeLists(rawLists) {
         sharedWithEmails: emails,
         createdAt,
         updatedAt,
-        items: Array.isArray(l.items)
-          ? l.items
-              .filter((it) => it && typeof it.text === "string" && it.text.trim())
-              .slice(0, 300)
-              .map((it) => ({
-                id: String(it.id || generateId("itm")),
-                text: String(it.text).trim().slice(0, 120),
-                category: normalizeCategory(it.category),
-                checked: Boolean(it.checked),
-                qty: normalizeQty(it.qty)
-              }))
-          : []
+        items: sanitizeItems(l.items)
       };
     });
 }
@@ -457,6 +460,19 @@ function saveLocalState() {
 /* ==========================================================================
    7. FIREBASE AUTH + FIRESTORE (PROPRIETÁRIO, CONVIDADOS & LINK PÚBLICO)
    ========================================================================== */
+function renderAvatarEl(container, photoURL, fallbackInitial) {
+  container.textContent = "";
+  if (typeof photoURL === "string" && /^https:\/\//i.test(photoURL)) {
+    const img = document.createElement("img");
+    img.src = photoURL;
+    img.alt = "";
+    img.referrerPolicy = "no-referrer";
+    container.appendChild(img);
+  } else {
+    container.textContent = fallbackInitial;
+  }
+}
+
 function renderAuthUI() {
   const user = cloud.user;
   if (user) {
@@ -465,17 +481,13 @@ function renderAuthUI() {
 
     dom.btnAuth.classList.add("is-signed-in");
     dom.authLabel.textContent = firstName;
-    dom.authAvatar.innerHTML = user.photoURL
-      ? `<img src="${user.photoURL}" alt="" referrerpolicy="no-referrer">`
-      : initial;
+    renderAvatarEl(dom.authAvatar, user.photoURL, initial);
 
     dom.accountSignedOut.hidden = true;
     dom.accountSignedIn.hidden = false;
     dom.accountUserName.textContent = user.displayName || "Conta Google";
     dom.accountUserEmail.textContent = user.email || "";
-    dom.accountModalAvatar.innerHTML = user.photoURL
-      ? `<img src="${user.photoURL}" alt="" referrerpolicy="no-referrer">`
-      : initial;
+    renderAvatarEl(dom.accountModalAvatar, user.photoURL, initial);
     dom.accountSyncPill.textContent = navigator.onLine
       ? "Sincronizado na nuvem"
       : "Offline (sincroniza ao reconectar)";
@@ -501,14 +513,38 @@ function cleanupCloudListeners() {
   if (cloud.unsubPublic) { cloud.unsubPublic(); cloud.unsubPublic = null; }
   cloud.writeTimers.forEach((t) => clearTimeout(t));
   cloud.writeTimers.clear();
+  cloud.pendingLists.clear();
+}
+
+function flushPendingCloudWrites() {
+  if (!cloud.available || !cloud.user || cloud.pendingLists.size === 0) return;
+  const listsToFlush = Array.from(cloud.pendingLists.values());
+  cloud.writeTimers.forEach((t) => clearTimeout(t));
+  cloud.writeTimers.clear();
+  cloud.pendingLists.clear();
+  listsToFlush.forEach((list) => {
+    pushListToCloudImmediate(list);
+  });
 }
 
 async function initFirebaseCloud() {
   try {
     const resp = await fetch("./firebase-applet-config.json", { cache: "no-store" });
-    if (!resp.ok) return;
+    if (!resp.ok) {
+      state.isLoadingCloudList = false;
+      renderChecklist();
+      return;
+    }
     const config = await resp.json();
-    if (!config?.apiKey || !config?.projectId) return;
+    if (!config?.apiKey || !config?.projectId) {
+      state.isLoadingCloudList = false;
+      renderChecklist();
+      return;
+    }
+
+    cloud.ownerAdminEmail = typeof config.ownerAdminEmail === "string"
+      ? config.ownerAdminEmail.trim().toLowerCase()
+      : "";
 
     const [appMod, authMod, fsMod] = await Promise.all([
       import(`https://www.gstatic.com/firebasejs/${FIREBASE_CDN_VERSION}/firebase-app.js`),
@@ -518,9 +554,21 @@ async function initFirebaseCloud() {
 
     const app = appMod.initializeApp(config);
     cloud.auth = authMod.getAuth(app);
-    cloud.db = config.firestoreDatabaseId
-      ? fsMod.getFirestore(app, config.firestoreDatabaseId)
-      : fsMod.getFirestore(app);
+
+    // Ativa cache persistente offline nativo do Firestore v10 (com fallback seguro)
+    try {
+      const cacheSettings = fsMod.persistentLocalCache({
+        tabManager: fsMod.persistentMultipleTabManager()
+      });
+      cloud.db = config.firestoreDatabaseId
+        ? fsMod.initializeFirestore(app, { localCache: cacheSettings }, config.firestoreDatabaseId)
+        : fsMod.initializeFirestore(app, { localCache: cacheSettings });
+    } catch {
+      cloud.db = config.firestoreDatabaseId
+        ? fsMod.getFirestore(app, config.firestoreDatabaseId)
+        : fsMod.getFirestore(app);
+    }
+
     cloud.api = {
       GoogleAuthProvider: authMod.GoogleAuthProvider,
       signInWithPopup: authMod.signInWithPopup,
@@ -543,19 +591,26 @@ async function initFirebaseCloud() {
       cloud.ownLists = [];
       cloud.sharedLists = [];
       cloud.hasInitializedOwn = false;
+      cloud.hasInitializedShared = false;
       state.readonlyList = null;
       renderAuthUI();
 
       if (user) {
         subscribeAuthenticatedChecklists(user);
       } else if (cloud.requestedListId) {
+        state.isLoadingCloudList = true;
+        renderChecklist();
         subscribePublicReadonlyList(cloud.requestedListId);
       } else {
+        state.isLoadingCloudList = false;
+        loadLocalState();
         renderAll();
       }
     });
   } catch {
     cloud.available = false;
+    state.isLoadingCloudList = false;
+    renderChecklist();
   }
 }
 
@@ -572,15 +627,7 @@ function mapDocToList(docSnap) {
       : [],
     createdAt,
     updatedAt: Math.max(createdAt, Number(d.updatedAt) || createdAt),
-    items: Array.isArray(d.items)
-      ? d.items.slice(0, 300).map((it) => ({
-          id: String(it.id || generateId("itm")),
-          text: String(it.text || "").slice(0, 120),
-          category: normalizeCategory(it.category),
-          checked: Boolean(it.checked),
-          qty: normalizeQty(it.qty)
-        }))
-      : []
+    items: sanitizeItems(d.items)
   };
 }
 
@@ -592,10 +639,12 @@ function mergeAndRenderCloudLists() {
   });
 
   const merged = Array.from(byId.values()).sort((a, b) => a.createdAt - b.createdAt);
+  const bothInitialized = cloud.hasInitializedOwn && cloud.hasInitializedShared;
 
   if (merged.length > 0) {
     cloud.isApplyingRemote = true;
     state.lists = merged;
+    state.isLoadingCloudList = false;
 
     if (cloud.requestedListId && merged.some((l) => l.id === cloud.requestedListId)) {
       state.activeListId = cloud.requestedListId;
@@ -608,10 +657,21 @@ function mergeAndRenderCloudLists() {
     saveLocalState();
     renderAll();
     cloud.isApplyingRemote = false;
+  } else if (bothInitialized && !cloud.requestedListId) {
+    // Usuário logado sem listas próprias nem compartilhadas (ex.: acesso revogado)
+    cloud.isApplyingRemote = true;
+    state.lists = [];
+    state.activeListId = null;
+    state.isLoadingCloudList = false;
+    saveLocalState();
+    renderAll();
+    cloud.isApplyingRemote = false;
   }
 
   // Se pediu ?list=ID e o usuário logado NÃO é dono nem convidado, tenta espelho público somente leitura
-  if (cloud.requestedListId && !byId.has(cloud.requestedListId) && !cloud.unsubPublic) {
+  if (cloud.requestedListId && bothInitialized && !byId.has(cloud.requestedListId) && !cloud.unsubPublic) {
+    state.isLoadingCloudList = true;
+    renderChecklist();
     subscribePublicReadonlyList(cloud.requestedListId);
   }
 }
@@ -630,16 +690,18 @@ function subscribeAuthenticatedChecklists(user) {
       cloud.ownLists = own;
 
       // Primeiro login do administrador sem listas na nuvem: migra listas locais
-      if (!cloud.hasInitializedOwn && own.length === 0 && isOwnerAdminUser() && state.lists.length > 0) {
+      if (!cloud.hasInitializedOwn && own.length === 0 && isOwnerAdminUser() && state.lists.length > 0 && !cloud.requestedListId) {
         cloud.hasInitializedOwn = true;
-        await Promise.all(
+        const migrated = await Promise.all(
           state.lists.map((l) => {
             l.ownerId = user.uid;
-            return pushListToCloudImmediate(l, { isCreate: true });
+            return pushListToCloudImmediate(l, { isCreate: true, silentPermissionError: true });
           })
         );
-        showToast("Suas listas locais foram sincronizadas com sua conta Google!", "success");
-        return;
+        if (migrated.some(Boolean)) {
+          showToast("Suas listas locais foram sincronizadas com sua conta Google!", "success");
+          return;
+        }
       }
 
       cloud.hasInitializedOwn = true;
@@ -648,7 +710,9 @@ function subscribeAuthenticatedChecklists(user) {
       renderAuthUI();
     },
     (err) => {
+      cloud.hasInitializedOwn = true;
       handleFirestoreError(err, OperationType.LIST, "checklists(own)");
+      mergeAndRenderCloudLists();
     }
   );
 
@@ -666,23 +730,32 @@ function subscribeAuthenticatedChecklists(user) {
         const shared = [];
         snapshot.forEach((docSnap) => shared.push(mapDocToList(docSnap)));
         cloud.sharedLists = shared;
+        cloud.hasInitializedShared = true;
         mergeAndRenderCloudLists();
       },
       (err) => {
+        cloud.hasInitializedShared = true;
         handleFirestoreError(err, OperationType.LIST, "checklists(shared)");
+        mergeAndRenderCloudLists();
       }
     );
+  } else {
+    cloud.hasInitializedShared = true;
   }
 }
 
 function subscribePublicReadonlyList(listId) {
-  if (!cloud.available || !cloud.api) return;
+  if (!cloud.available || !cloud.api) {
+    state.isLoadingCloudList = false;
+    return;
+  }
   const { doc, onSnapshot } = cloud.api;
   const ref = doc(cloud.db, "publicChecklists", listId);
 
   cloud.unsubPublic = onSnapshot(
     ref,
     (snap) => {
+      state.isLoadingCloudList = false;
       if (!snap.exists()) {
         state.readonlyList = null;
         renderAll();
@@ -703,19 +776,12 @@ function subscribePublicReadonlyList(listId) {
         sharedWithEmails: [],
         createdAt: Number(d.updatedAt) || Date.now(),
         updatedAt: Number(d.updatedAt) || Date.now(),
-        items: Array.isArray(d.items)
-          ? d.items.slice(0, 300).map((it) => ({
-              id: String(it.id || generateId("itm")),
-              text: String(it.text || "").slice(0, 120),
-              category: normalizeCategory(it.category),
-              checked: Boolean(it.checked),
-              qty: normalizeQty(it.qty)
-            }))
-          : []
+        items: sanitizeItems(d.items)
       };
       renderAll();
     },
     (err) => {
+      state.isLoadingCloudList = false;
       handleFirestoreError(err, OperationType.GET, `publicChecklists/${listId}`);
       state.readonlyList = null;
       renderAll();
@@ -729,13 +795,7 @@ function buildOwnerPayload(list, ownerId) {
   return {
     ownerId,
     name: String(list.name).trim().slice(0, 60),
-    items: list.items.slice(0, 300).map((it) => ({
-      id: String(it.id),
-      text: String(it.text).trim().slice(0, 120),
-      category: normalizeCategory(it.category),
-      checked: Boolean(it.checked),
-      qty: normalizeQty(it.qty)
-    })),
+    items: sanitizeItems(list.items),
     isPublicView: Boolean(list.isPublicView),
     sharedWithEmails: Array.isArray(list.sharedWithEmails)
       ? [...new Set(list.sharedWithEmails.map((e) => String(e).trim().toLowerCase()).filter(isValidEmailFormat))].slice(0, 25)
@@ -748,35 +808,44 @@ function buildOwnerPayload(list, ownerId) {
 function buildPublicMirrorPayload(list) {
   return {
     name: String(list.name).trim().slice(0, 60),
-    items: list.items.slice(0, 300).map((it) => ({
-      id: String(it.id),
-      text: String(it.text).trim().slice(0, 120),
-      category: normalizeCategory(it.category),
-      checked: Boolean(it.checked),
-      qty: normalizeQty(it.qty)
-    })),
+    items: sanitizeItems(list.items),
     updatedAt: Math.max(1, Number(list.updatedAt) || Date.now())
   };
 }
 
 async function syncPublicMirror(list) {
-  if (!cloud.available || !cloud.user || !list) return;
-  const { doc, setDoc, deleteDoc } = cloud.api;
+  if (!cloud.available || !cloud.user || !list || !list.isPublicView) return;
+  const { doc, setDoc } = cloud.api;
   const pubRef = doc(cloud.db, "publicChecklists", list.id);
 
   try {
-    if (list.isPublicView) {
-      await setDoc(pubRef, buildPublicMirrorPayload(list));
-    } else if (isCurrentListOwner(list)) {
-      await deleteDoc(pubRef);
-    }
+    await setDoc(pubRef, buildPublicMirrorPayload(list));
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `publicChecklists/${list.id}`);
   }
 }
 
-async function pushListToCloudImmediate(list, { isCreate = false } = {}) {
-  if (!cloud.available || !cloud.user || !list || cloud.isApplyingRemote || state.readonlyList) return;
+async function deletePublicMirror(listId) {
+  if (!cloud.available || !cloud.user || !listId) return;
+  const { doc, deleteDoc } = cloud.api;
+  try {
+    await deleteDoc(doc(cloud.db, "publicChecklists", listId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `publicChecklists/${listId}`);
+  }
+}
+
+async function pushListToCloudImmediate(list, { isCreate = false, removePublicMirror = false, silentPermissionError = false } = {}) {
+  if (!cloud.available || !cloud.user || !list || cloud.isApplyingRemote || state.readonlyList) return false;
+
+  // Cancela qualquer escrita agendada pendente para esta lista (evita escrita duplicada/corrida)
+  const prevTimer = cloud.writeTimers.get(list.id);
+  if (prevTimer) {
+    clearTimeout(prevTimer);
+    cloud.writeTimers.delete(list.id);
+  }
+  cloud.pendingLists.delete(list.id);
+
   const { doc, setDoc, updateDoc } = cloud.api;
   const ref = doc(cloud.db, "checklists", list.id);
   const path = `checklists/${list.id}`;
@@ -789,33 +858,47 @@ async function pushListToCloudImmediate(list, { isCreate = false } = {}) {
       await setDoc(ref, payload);
     } else {
       // Colaborador convidado: atualiza APENAS items e updatedAt (conforme firestore.rules)
-      const items = list.items.slice(0, 300).map((it) => ({
-        id: String(it.id),
-        text: String(it.text).trim().slice(0, 120),
-        category: normalizeCategory(it.category),
-        checked: Boolean(it.checked),
-        qty: normalizeQty(it.qty)
-      }));
+      const items = sanitizeItems(list.items);
       const updatedAt = Math.max(Number(list.createdAt) || Date.now(), Number(list.updatedAt) || Date.now());
       await updateDoc(ref, { items, updatedAt });
     }
 
-    // Atualiza espelho público sem PII se a lista tiver visualização pública ativa
-    if (list.isPublicView || isCurrentListOwner(list)) {
+    // Só escreve ou remove espelho público quando realmente necessário (evita deleteDoc em toda edição privada)
+    if (list.isPublicView) {
       await syncPublicMirror(list);
+    } else if (removePublicMirror && isCurrentListOwner(list)) {
+      await deletePublicMirror(list.id);
     }
 
     dom.btnAuth.classList.remove("is-syncing");
+    return true;
   } catch (err) {
     dom.btnAuth.classList.remove("is-syncing");
     handleFirestoreError(err, isCreate ? OperationType.CREATE : OperationType.UPDATE, path);
-    if (isCreate && err?.code === "permission-denied") {
-      showToast(
-        "Apenas a conta administradora pode criar novas listas na nuvem. Você pode editar listas compartilhadas com você.",
-        "warning",
-        { duration: 4800 }
-      );
+    if (err?.code === "permission-denied" && !silentPermissionError) {
+      if (isCreate) {
+        // Reverte criação otimista caso usuário não seja o administrador
+        const idx = state.lists.findIndex((l) => l.id === list.id);
+        if (idx !== -1) {
+          state.lists.splice(idx, 1);
+          state.activeListId = state.lists[0]?.id || null;
+          saveLocalState();
+          renderAll();
+        }
+        showToast(
+          "Apenas a conta administradora pode criar novas listas na nuvem. Você pode editar listas compartilhadas com você.",
+          "warning",
+          { duration: 4800 }
+        );
+      } else {
+        showToast(
+          "Sem permissão para salvar alterações nesta lista. Seu acesso pode ter sido removido.",
+          "warning",
+          { duration: 4200 }
+        );
+      }
     }
+    return false;
   }
 }
 
@@ -826,8 +909,10 @@ function scheduleCloudSyncList(list) {
   const prevTimer = cloud.writeTimers.get(list.id);
   if (prevTimer) clearTimeout(prevTimer);
 
+  cloud.pendingLists.set(list.id, list);
   const timer = setTimeout(() => {
     cloud.writeTimers.delete(list.id);
+    cloud.pendingLists.delete(list.id);
     pushListToCloudImmediate(list);
   }, CLOUD_WRITE_DEBOUNCE_MS);
 
@@ -841,6 +926,7 @@ async function deleteListFromCloud(listId) {
     clearTimeout(prevTimer);
     cloud.writeTimers.delete(listId);
   }
+  cloud.pendingLists.delete(listId);
   const { doc, deleteDoc } = cloud.api;
   try {
     // Remove espelho público primeiro (se existir), depois o documento principal
@@ -1028,8 +1114,19 @@ function toggleItemChecked(itemId) {
   const list = getActiveList();
   const item = list.items.find((it) => it.id === itemId);
   if (!item) return;
+  const hadFocusOnItem = document.activeElement?.closest(".checklist-item")?.dataset.itemId === itemId;
   item.checked = !item.checked;
-  commitChange(list);
+  list.updatedAt = Math.max(Number(list.createdAt) || Date.now(), Date.now());
+  saveLocalState();
+  scheduleCloudSyncList(list);
+  renderSummaryAndControls();
+  renderChecklist();
+  if (hadFocusOnItem) {
+    const nextBtn = dom.checklistContainer.querySelector(
+      `.checklist-item[data-item-id="${CSS.escape(itemId)}"] .item-check-btn`
+    );
+    if (nextBtn) nextBtn.focus({ preventScroll: true });
+  }
 }
 
 function upsertItem({ id, text, category, qty = 1 }) {
@@ -1285,8 +1382,8 @@ function duplicateActiveList() {
 function deleteActiveList() {
   const active = getActiveList();
   if (!active || !isCurrentListOwner(active)) return;
-  if (state.lists.length <= 1) {
-    showToast("Mantenha pelo menos uma lista ativa.", "warning");
+  if (countOwnedLists() <= 1) {
+    showToast("Mantenha pelo menos uma lista própria ativa.", "warning");
     return;
   }
 
@@ -1428,7 +1525,40 @@ function renderChecklist() {
   const readonly = isReadonlyMode();
   dom.checklistContainer.innerHTML = "";
 
-  if (!list || list.items.length === 0) {
+  if (state.isLoadingCloudList) {
+    const wrap = document.createElement("div");
+    wrap.className = "empty-state";
+    wrap.setAttribute("role", "status");
+    const spinner = document.createElement("div");
+    spinner.className = "loading-spinner";
+    spinner.setAttribute("aria-hidden", "true");
+    const h3 = document.createElement("h3");
+    h3.className = "empty-title";
+    h3.textContent = "Carregando lista...";
+    const p = document.createElement("p");
+    p.className = "empty-text";
+    p.textContent = "Conectando à nuvem para sincronizar os itens.";
+    wrap.append(spinner, h3, p);
+    dom.checklistContainer.appendChild(wrap);
+    return;
+  }
+
+  if (!list) {
+    dom.checklistContainer.appendChild(
+      createEmptyState({
+        icon: "list",
+        title: "Nenhuma lista disponível",
+        text: cloud.user
+          ? "Nenhuma lista compartilhada com sua conta no momento."
+          : "Crie sua primeira lista para começar.",
+        ctaLabel: !cloud.user || isOwnerAdminUser() ? "+ Nova lista" : null,
+        onCta: !cloud.user || isOwnerAdminUser() ? () => openListModal("create") : null
+      })
+    );
+    return;
+  }
+
+  if (list.items.length === 0) {
     dom.checklistContainer.appendChild(
       createEmptyState({
         icon: "list",
@@ -1730,14 +1860,45 @@ function renderAll() {
 /* ==========================================================================
    11. MODAIS / BOTTOM SHEETS
    ========================================================================== */
+const modalFocusReturnMap = new WeakMap();
+
+function getVisibleModals() {
+  return [
+    dom.modalItem,
+    dom.modalList,
+    dom.modalShare,
+    dom.modalReset,
+    dom.modalDeleteList,
+    dom.modalAccount
+  ].filter((m) => m && !m.hidden);
+}
+
+function getFocusableElements(container) {
+  return Array.from(
+    container.querySelectorAll(
+      'button:not([disabled]):not([hidden]), input:not([disabled]):not([type="hidden"]):not([hidden]), [tabindex]:not([tabindex="-1"])'
+    )
+  ).filter((el) => el.offsetParent !== null);
+}
+
 function openModal(modalEl) {
+  if (document.activeElement instanceof HTMLElement) {
+    modalFocusReturnMap.set(modalEl, document.activeElement);
+  }
   modalEl.hidden = false;
   document.body.style.overflow = "hidden";
 }
 
 function closeModal(modalEl) {
   modalEl.hidden = true;
-  document.body.style.overflow = "";
+  if (getVisibleModals().length === 0) {
+    document.body.style.overflow = "";
+  }
+  const returnFocusTo = modalFocusReturnMap.get(modalEl);
+  modalFocusReturnMap.delete(modalEl);
+  if (returnFocusTo && returnFocusTo.isConnected) {
+    returnFocusTo.focus({ preventScroll: true });
+  }
 }
 
 function openItemModal(itemToEdit = null) {
@@ -1764,6 +1925,10 @@ function openItemModal(itemToEdit = null) {
   dom.modalItemTitle.textContent = itemToEdit ? "Editar Item" : "Novo Item";
   dom.btnSaveItem.textContent = itemToEdit ? "Salvar" : "Adicionar";
   dom.btnSaveAddAnother.hidden = Boolean(itemToEdit);
+  const actionsRow = dom.formItem.querySelector(".modal-actions");
+  if (actionsRow) {
+    actionsRow.classList.toggle("modal-actions-3", !itemToEdit);
+  }
 
   dom.categorySuggestions.innerHTML = "";
   suggestions.forEach((cat) => {
@@ -1798,7 +1963,7 @@ function openListModal(mode) {
     dom.btnDuplicateList.querySelector("span").textContent = `Duplicar "${active.name}"`;
     dom.btnDeleteList.textContent = `Excluir "${active.name}"`;
     dom.listManageActions.hidden = Boolean(cloud.user && !isOwnerAdminUser());
-    dom.listDangerZone.hidden = state.lists.length <= 1;
+    dom.listDangerZone.hidden = countOwnedLists() <= 1;
   } else {
     dom.modalListTitle.textContent = "Nova Lista";
     dom.listNameInput.value = "";
@@ -1846,10 +2011,11 @@ function bindEvents() {
   dom.togglePublicView.addEventListener("change", async (e) => {
     const list = getActiveList();
     if (!list || !isCurrentListOwner(list)) return;
+    const wasPublic = Boolean(list.isPublicView);
     list.isPublicView = e.target.checked;
     list.updatedAt = Math.max(Number(list.createdAt) || Date.now(), Date.now());
     saveLocalState();
-    await pushListToCloudImmediate(list);
+    await pushListToCloudImmediate(list, { removePublicMirror: wasPublic && !list.isPublicView });
     renderSummaryAndControls();
     showToast(
       list.isPublicView
@@ -1914,6 +2080,9 @@ function bindEvents() {
 
   dom.toggleHideCompleted.addEventListener("change", (e) => {
     state.hideCompleted = e.target.checked;
+    if (state.hideCompleted && state.reorderMode) {
+      state.reorderMode = false;
+    }
     saveLocalState();
     renderAll();
   });
@@ -1929,6 +2098,7 @@ function bindEvents() {
     state.reorderMode = !state.reorderMode;
     if (state.reorderMode) {
       state.sortPendingFirst = false;
+      state.hideCompleted = false;
       saveLocalState();
     }
     renderAll();
@@ -1936,13 +2106,22 @@ function bindEvents() {
 
   dom.btnToggleCollapseAll.addEventListener("click", toggleAllCategoriesCollapsed);
 
+  let searchTimer = null;
   dom.searchInput.addEventListener("input", (e) => {
     state.searchQuery = e.target.value;
     dom.btnClearSearch.hidden = state.searchQuery.length === 0;
-    renderChecklist();
+    if (searchTimer) clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      searchTimer = null;
+      renderChecklist();
+    }, SEARCH_DEBOUNCE_MS);
   });
 
   dom.btnClearSearch.addEventListener("click", () => {
+    if (searchTimer) {
+      clearTimeout(searchTimer);
+      searchTimer = null;
+    }
     state.searchQuery = "";
     dom.searchInput.value = "";
     dom.btnClearSearch.hidden = true;
@@ -2113,19 +2292,45 @@ function bindEvents() {
   });
 
   document.addEventListener("keydown", (e) => {
+    const visibleModals = getVisibleModals();
+    if (visibleModals.length === 0) return;
+    const topModal = visibleModals[visibleModals.length - 1];
+
     if (e.key === "Escape") {
-      [dom.modalItem, dom.modalList, dom.modalShare, dom.modalReset, dom.modalDeleteList, dom.modalAccount].forEach((modal) => {
-        if (!modal.hidden) closeModal(modal);
-      });
+      closeModal(topModal);
+      return;
+    }
+
+    if (e.key === "Tab") {
+      const focusables = getFocusableElements(topModal);
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
     }
   });
 
   const handleNetworkChange = () => {
     renderAuthUI();
     renderSummaryAndControls();
+    if (navigator.onLine) {
+      flushPendingCloudWrites();
+    }
   };
   window.addEventListener("online", handleNetworkChange);
   window.addEventListener("offline", handleNetworkChange);
+  window.addEventListener("pagehide", flushPendingCloudWrites);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      flushPendingCloudWrites();
+    }
+  });
 }
 
 /* ==========================================================================
@@ -2238,6 +2443,7 @@ function init() {
   const requested = params.get("list");
   if (requested && /^[a-zA-Z0-9_-]{1,64}$/.test(requested.trim())) {
     cloud.requestedListId = requested.trim();
+    state.isLoadingCloudList = true;
   }
 
   loadLocalState();

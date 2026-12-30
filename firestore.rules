@@ -4,7 +4,7 @@ rules_version = '2';
 // Collection checklists (ID: client-generated list ID, 1..64 chars) ->
 //   ownerId: string (required, immutable, 1..128 chars, == request.auth.uid on create)
 //   name: string (required, 1..60 chars)
-//   items: list (required, 0..300 entries of { id, text, category, checked })
+//   items: list (required, 0..300 entries of { id, text, category, checked, qty })
 //   isPublicView: bool (required; controls whether PII-free mirror in /publicChecklists/{checklistId} may exist)
 //   sharedWithEmails: list (required, 0..25 unique lowercase email strings; private PII never exposed publicly)
 //   createdAt: number (required, immutable, > 0)
@@ -12,7 +12,7 @@ rules_version = '2';
 //
 // Collection publicChecklists (ID: matches /checklists/{checklistId}, 1..64 chars) ->
 //   name: string (required, 1..60 chars)
-//   items: list (required, 0..300 entries)
+//   items: list (required, 0..300 entries of { id, text, category, checked, qty })
 //   updatedAt: number (required, > 0)
 //   (Strictly PII-free: no ownerId, no sharedWithEmails)
 //
@@ -106,15 +106,16 @@ service cloud.firestore {
 
     function canWritePublicMirror(checklistId) {
       let parentPath = /databases/$(database)/documents/checklists/$(checklistId);
+      let parent = exists(parentPath) ? get(parentPath).data : null;
       return isAuthenticated()
-        && exists(parentPath)
-        && get(parentPath).data.get('isPublicView', false) == true
+        && parent != null
+        && parent.get('isPublicView', false) == true
         && (
-          get(parentPath).data.ownerId == request.auth.uid
+          parent.ownerId == request.auth.uid
           || (
             hasVerifiedEmail()
-            && request.auth.token.email.lower() in get(parentPath).data.get('sharedWithEmails', [])
-            && request.resource.data.name == get(parentPath).data.name
+            && request.auth.token.email.lower() in parent.get('sharedWithEmails', [])
+            && request.resource.data.name == parent.name
           )
         );
     }

@@ -4,14 +4,13 @@
  * - Network-First com fallback para index.html na navegação
  */
 
-const CACHE_NAME = "checksync-static-v15";
+const CACHE_NAME = "checksync-static-v16";
 
 const STATIC_ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
-  "./firebase-applet-config.json",
   "./manifest.json",
   "./icons/icon.svg",
   "./icons/icon-192.png",
@@ -19,11 +18,18 @@ const STATIC_ASSETS = [
   "./icons/apple-touch-icon.png"
 ];
 
+const OPTIONAL_ASSETS = [
+  "./firebase-applet-config.json"
+];
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(STATIC_ASSETS))
+      .then(async (cache) => {
+        await cache.addAll(STATIC_ASSETS);
+        await Promise.allSettled(OPTIONAL_ASSETS.map((url) => cache.add(url)));
+      })
       .then(() => self.skipWaiting())
   );
 });
