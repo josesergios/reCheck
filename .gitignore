@@ -11,3 +11,10 @@ firebase-applet-config.json
 # Arquivos de sistema / editor
 .DS_Store
 Thumbs.db
+
+# Dependências e artefatos de teste (não entram no deploy estático)
+node_modules/
+playwright-report/
+test-results/
+firestore-debug.log
+ui-debug.log

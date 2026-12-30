@@ -1,0 +1,19 @@
+{
+  "name": "checksync-tests",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Automated contract, mobile E2E, and Firestore security rules tests for CheckSync",
+  "scripts": {
+    "test:contract": "node --test tests/pwa-and-state.test.mjs",
+    "test:e2e": "playwright test",
+    "test:rules": "firebase emulators:exec --only firestore --project demo-checksync \"node --test tests/firestore-rules.test.mjs\"",
+    "test": "npm run test:contract && npm run test:e2e && npm run test:rules"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^3.0.4",
+    "@playwright/test": "^1.52.0",
+    "firebase": "^10.14.1",
+    "firebase-tools": "^13.35.1"
+  }
+}
