@@ -738,6 +738,29 @@ input:focus-visible {
   color: #93C5FD;
 }
 
+.install-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.btn-install-cta {
+  padding: 5px 11px;
+  min-height: 30px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #FFFFFF;
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color var(--transition-fast);
+}
+
+.btn-install-cta:hover {
+  background: var(--accent-hover);
+}
+
 /* ==========================================================================
    Main Scrollable Content & Category Cards (matching mockup)
    ========================================================================== */

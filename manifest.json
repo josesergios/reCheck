@@ -1,7 +1,8 @@
 {
+  "id": "./",
   "name": "CheckSync — Checklist Reutilizável",
   "short_name": "CheckSync",
-  "description": "Checklist reutilizável de viagem e trabalho com colaboração em tempo real e funcionamento offline.",
+  "description": "Checklist reutilizável de viagem e trabalho com sincronização na nuvem e funcionamento offline.",
   "lang": "pt-BR",
   "start_url": "./",
   "scope": "./",
@@ -15,19 +16,25 @@
       "src": "./icons/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
     },
     {
       "src": "./icons/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
-      "src": "./icons/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

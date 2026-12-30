@@ -2164,6 +2164,55 @@ function setupIosInstallBanner() {
   });
 }
 
+function setupPwaInstallPrompt() {
+  const banner = document.getElementById("pwa-install-banner");
+  const installBtn = document.getElementById("btn-pwa-install");
+  const dismissBtn = document.getElementById("btn-dismiss-pwa-banner");
+  if (!banner || !installBtn || !dismissBtn) return;
+
+  const isStandalone =
+    window.navigator.standalone === true ||
+    window.matchMedia?.("(display-mode: standalone)").matches;
+  if (isStandalone) return;
+
+  let deferredPrompt = null;
+
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    deferredPrompt = e;
+    let dismissed = false;
+    try {
+      dismissed = localStorage.getItem("checksync_pwa_banner_dismissed") === "1";
+    } catch {}
+    if (!dismissed) {
+      banner.hidden = false;
+    }
+  });
+
+  installBtn.addEventListener("click", async () => {
+    if (!deferredPrompt) return;
+    deferredPrompt.prompt();
+    const choice = await deferredPrompt.userChoice;
+    deferredPrompt = null;
+    banner.hidden = true;
+    if (choice?.outcome === "accepted") {
+      showToast("CheckSync instalado na tela inicial!", "success");
+    }
+  });
+
+  dismissBtn.addEventListener("click", () => {
+    banner.hidden = true;
+    try {
+      localStorage.setItem("checksync_pwa_banner_dismissed", "1");
+    } catch {}
+  });
+
+  window.addEventListener("appinstalled", () => {
+    deferredPrompt = null;
+    banner.hidden = true;
+  });
+}
+
 function registerServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
   if (
@@ -2193,6 +2242,7 @@ function init() {
 
   loadLocalState();
   bindEvents();
+  setupPwaInstallPrompt();
   setupIosInstallBanner();
   registerServiceWorker();
   renderAll();
