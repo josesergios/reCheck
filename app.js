@@ -2424,9 +2424,28 @@ function registerServiceWorker() {
     return;
   }
 
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let isReloading = false;
+
+  // Recarrega automaticamente quando uma nova versão do Service Worker assume o controle
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadController || isReloading) return;
+    isReloading = true;
+    window.location.reload();
+  });
+
   window.addEventListener("load", async () => {
     try {
-      await navigator.serviceWorker.register("./sw.js", { scope: "./" });
+      const reg = await navigator.serviceWorker.register("./sw.js", {
+        scope: "./",
+        updateViaCache: "none"
+      });
+      // Verifica se há nova versão ao voltar para o app (PWA aberto da tela inicial)
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") {
+          reg.update().catch(() => {});
+        }
+      });
     } catch {}
   });
 }

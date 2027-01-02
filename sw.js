@@ -4,7 +4,7 @@
  * - Network-First com fallback para index.html na navegação
  */
 
-const CACHE_NAME = "checksync-static-v17";
+const CACHE_NAME = "checksync-static-v18";
 
 const STATIC_ASSETS = [
   "./",
@@ -27,8 +27,19 @@ self.addEventListener("install", (event) => {
     caches
       .open(CACHE_NAME)
       .then(async (cache) => {
-        await cache.addAll(STATIC_ASSETS);
-        await Promise.allSettled(OPTIONAL_ASSETS.map((url) => cache.add(url)));
+        await Promise.all(
+          STATIC_ASSETS.map(async (url) => {
+            const resp = await fetch(new Request(url, { cache: "reload" }));
+            if (!resp.ok) throw new Error(`Failed to cache ${url}: ${resp.status}`);
+            await cache.put(url, resp);
+          })
+        );
+        await Promise.allSettled(
+          OPTIONAL_ASSETS.map(async (url) => {
+            const resp = await fetch(new Request(url, { cache: "reload" }));
+            if (resp.ok) await cache.put(url, resp);
+          })
+        );
       })
       .then(() => self.skipWaiting())
   );
