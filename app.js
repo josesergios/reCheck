@@ -1063,11 +1063,7 @@ async function handleCopyCurrentLink() {
     return;
   }
 
-  if (list.isPublicView) {
-    showToast("Link copiado! Qualquer pessoa pode visualizar e convidados podem editar.", "success");
-  } else {
-    showToast("Link copiado! Apenas você e e-mails convidados podem abrir (ative visualização pública no ícone 👤+ se desejar).", "info", { duration: 4200 });
-  }
+  showToast("Link copiado!", "success", { duration: 2200 });
 }
 
 /* ==========================================================================
