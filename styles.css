@@ -1736,3 +1736,87 @@ input:focus-visible {
     scroll-behavior: auto !important;
   }
 }
+
+/* ==========================================================================
+   Desktop / Website Responsive Layout (>= 768px)
+   ========================================================================== */
+
+@media (min-width: 768px) {
+  .app-shell {
+    max-width: 1180px;
+    border-left: none;
+    border-right: none;
+    box-shadow: none;
+    margin: 0 auto;
+  }
+
+  .app-header {
+    padding: 18px 28px 14px;
+  }
+
+  .controls-bar {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .controls-top-row {
+    width: auto;
+    gap: 16px;
+  }
+
+  .search-box {
+    max-width: 320px;
+    flex: 1;
+  }
+
+  .app-main {
+    padding: 20px 28px 104px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 16px;
+  }
+
+  .app-main > .empty-state,
+  .app-main > .loading-state,
+  .app-main > [role="status"] {
+    grid-column: 1 / -1;
+  }
+
+  .category-card {
+    margin-bottom: 0;
+  }
+
+  .app-footer {
+    max-width: 1180px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 14px 28px calc(14px + env(safe-area-inset-bottom, 0px));
+    justify-content: flex-end;
+    border-left: none;
+    border-right: none;
+  }
+
+  .app-footer .btn-primary,
+  .app-footer .btn-secondary {
+    flex: none;
+    min-width: 170px;
+  }
+
+  .toast-container {
+    bottom: 84px;
+    right: 28px;
+    left: auto;
+    transform: none;
+    max-width: 380px;
+  }
+}
+
+@media (min-width: 1120px) {
+  .app-main {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
